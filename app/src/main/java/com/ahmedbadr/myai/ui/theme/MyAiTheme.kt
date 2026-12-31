@@ -94,6 +94,36 @@ internal object ZunoDesignTokens {
     )
 }
 
+
+internal object ZunoMarkdownTokens {
+    // Code block surfaces and chrome
+    val CodeBlockContainer = Color(0xFF060B14)
+    val CodeBlockHeaderContainer = Color(0xFF0E1828)
+
+    // Markdown table surfaces
+    val TableContainer = Color(0xFF060B14)
+    val TableHeaderContainer = Color(0xFF101B2B)
+    val TableStripedRowContainer = Color(0xFF0C1422)
+
+    // Quotes, inline code, and math
+    val QuoteContainer = Color(0xFF070C14)
+    val InlineCodeContainer = Color(0xFF15243A)
+    val InlineCodeContent = Color(0xFF75C8FF)
+    val InlineMathContainer = ZunoDesignTokens.ChatAccent.copy(alpha = 0.10f)
+    val InlineMathContent = Color(0xFFEAF3FF)
+    val DisplayMathContainer = Color(0xFF080D16)
+
+    // Search match highlight
+    val SearchHighlightContainer = Color(0x662F9BFF)
+
+    // Syntax highlighting
+    val SyntaxKeyword = Color(0xFF63B3FF)
+    val SyntaxString = Color(0xFF6EE7B7)
+    val SyntaxComment = Color(0xFF7B93AD)
+    val SyntaxNumber = Color(0xFFFBBF24)
+    val SyntaxTypeOrAnnotation = Color(0xFFC4B5FD)
+}
+
 internal object ZunoMotionTokens {
     const val FastMs = 140
     const val StandardMs = 200
