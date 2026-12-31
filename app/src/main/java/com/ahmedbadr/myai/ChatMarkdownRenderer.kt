@@ -1,11 +1,14 @@
 package com.ahmedbadr.myai
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -14,12 +17,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +40,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -55,11 +63,25 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.LayoutDirection
+import com.ahmedbadr.myai.ui.theme.ZunoDesignTokens
+import com.ahmedbadr.myai.ui.theme.ZunoMarkdownTokens
+import com.ahmedbadr.myai.ui.theme.ZunoMotionTokens
+import com.ahmedbadr.myai.ui.theme.tabularNums
 import kotlinx.coroutines.delay
+
+
 
 
 @Composable
 private fun MarkdownDisplayMath(formula: String, isClosed: Boolean, highlightQuery: String) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(formula) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
     val highlighted = remember(formula, highlightQuery) {
         buildAnnotatedString {
             append(formula)
@@ -69,7 +91,7 @@ private fun MarkdownDisplayMath(formula: String, isClosed: Boolean, highlightQue
                 while (from <= formula.length - query.length) {
                     val start = formula.indexOf(query, from, ignoreCase = true)
                     if (start < 0) break
-                    addStyle(SpanStyle(background = Color(0x662F9BFF), color = Color.White, fontWeight = FontWeight.SemiBold), start, start + query.length)
+                    addStyle(SpanStyle(background = ZunoMarkdownTokens.SearchHighlightContainer, color = Color.White, fontWeight = FontWeight.SemiBold), start, start + query.length)
                     from = start + query.length
                 }
             }
@@ -79,15 +101,76 @@ private fun MarkdownDisplayMath(formula: String, isClosed: Boolean, highlightQue
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(10.dp),
-            color = Color(0xFF080D16),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            color = ZunoMarkdownTokens.DisplayMathContainer,
+            border = BorderStroke(1.dp, if (!isClosed) ZunoDesignTokens.ChatAccentBorder else ZunoDesignTokens.SubtleBorder)
         ) {
-            Text(
-                text = highlighted,
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 13.dp),
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
-                color = Color(0xFFEAF3FF)
-            )
+            Column {
+                DisableSelection {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Math", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (!isClosed) {
+                                Surface(color = ZunoDesignTokens.ChatAccentContainer, shape = ZunoDesignTokens.PillShape) {
+                                    Text("Streaming…", modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall, color = ZunoDesignTokens.ChatAccent)
+                                }
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier.clickable(onClick = {
+                                clipboard.setText(AnnotatedString(formula))
+                                copied = true
+                            }),
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        ) {
+                            Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Crossfade(targetState = copied, animationSpec = tween(ZunoMotionTokens.FastMs), label = "math-copy-icon") { isCopied ->
+                                    Icon(
+                                        imageVector = if (isCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                        contentDescription = null,
+                                        modifier = Modifier.width(14.dp).height(14.dp),
+                                        tint = if (isCopied) ZunoDesignTokens.StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(if (copied) "Copied" else "Copy", style = MaterialTheme.typography.labelSmall, color = if (copied) ZunoDesignTokens.StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val scrollState = rememberScrollState()
+                    val fades = resolveHorizontalEdgeFadeState(scrollState.value, scrollState.maxValue)
+                    Box(modifier = Modifier.fillMaxWidth().horizontalScroll(scrollState)) {
+                        Box(
+                            modifier = Modifier.widthIn(min = maxWidth).padding(horizontal = 14.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = highlighted,
+                                modifier = Modifier.fillMaxWidth(),
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 16.5.sp,
+                                    lineHeight = 24.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    textDirection = TextDirection.Ltr,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                ),
+                                color = Color(0xFFEAF3FF)
+                            )
+                        }
+                    }
+                    if (fades.showStart) {
+                        Box(modifier = Modifier.align(Alignment.CenterStart).width(12.dp).fillMaxHeight().background(Brush.horizontalGradient(listOf(ZunoMarkdownTokens.DisplayMathContainer, Color.Transparent))))
+                    }
+                    if (fades.showEnd) {
+                        Box(modifier = Modifier.align(Alignment.CenterEnd).width(12.dp).fillMaxHeight().background(Brush.horizontalGradient(listOf(Color.Transparent, ZunoMarkdownTokens.DisplayMathContainer))))
+                    }
+                }
+            }
         }
     }
 }
@@ -103,7 +186,7 @@ internal fun MarkdownMessage(
 ) {
     val blocks = remember(markdown) { ChatMarkdownParser.parse(markdown) }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        blocks.forEach { block ->
+        blocks.forEachIndexed { index, block ->
             when (block) {
                 is MarkdownBlock.Paragraph -> {
                     val isRtl = remember(block.text) { isRtlDominantText(block.text) }
@@ -126,6 +209,7 @@ internal fun MarkdownMessage(
                     CompositionLocalProvider(LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                         Text(
                             text = rememberInlineMarkdown(block.text, highlightQuery, onOpenUrl),
+                            modifier = Modifier.padding(top = if (index > 0) { if (block.level <= 2) 8.dp else 6.dp } else 0.dp),
                             style = headingStyle.copy(fontWeight = FontWeight.SemiBold, textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr),
                             color = textColor
                         )
@@ -145,7 +229,13 @@ internal fun MarkdownMessage(
                                 Text(
                                     text = item.markerNumber?.let { "$it." } ?: if (item.indentLevel == 0) "•" else "◦",
                                     color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold
+                                    modifier = Modifier.widthIn(min = 24.dp),
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        lineHeight = MaterialTheme.typography.bodyLarge.lineHeight,
+                                        fontWeight = FontWeight.SemiBold
+                                    ).let { markerStyle ->
+                                        if (item.markerNumber != null) markerStyle.tabularNums() else markerStyle
+                                    }
                                 )
                                 Text(
                                     text = rememberInlineMarkdown(item.text, highlightQuery, onOpenUrl),
@@ -170,7 +260,7 @@ internal fun MarkdownMessage(
                     highlightQuery = highlightQuery,
                     onOpenUrl = onOpenUrl
                 )
-                MarkdownBlock.Divider -> HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                MarkdownBlock.Divider -> HorizontalDivider(color = ZunoDesignTokens.HairlineDivider)
             }
         }
     }
@@ -188,18 +278,21 @@ private fun MarkdownQuoteBlock(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        color = ZunoMarkdownTokens.QuoteContainer,
+        border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)
     ) {
         Box(
             modifier = Modifier.fillMaxWidth().drawBehind {
-                val barWidth = 3.5.dp.toPx()
-                val radius = 2.dp.toPx()
+                val verticalInset = 6.dp.toPx()
+                val horizontalInset = 4.dp.toPx()
+                val barWidth = 3.dp.toPx()
+                val capsuleHeight = (size.height - verticalInset * 2f).coerceAtLeast(barWidth)
+                val x = if (isRtl) size.width - horizontalInset - barWidth else horizontalInset
                 drawRoundRect(
                     color = primaryColor,
-                    topLeft = androidx.compose.ui.geometry.Offset(if (isRtl) size.width - barWidth else 0f, 0f),
-                    size = androidx.compose.ui.geometry.Size(barWidth, size.height),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius)
+                    topLeft = Offset(x, verticalInset),
+                    size = Size(barWidth, capsuleHeight),
+                    cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
                 )
             }.padding(
                 start = if (isRtl) 12.dp else 15.dp,
