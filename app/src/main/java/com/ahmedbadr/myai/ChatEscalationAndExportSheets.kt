@@ -5,35 +5,46 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.minimumInteractiveComponentSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material3.Surface
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import com.ahmedbadr.myai.ui.components.ZunoPrimaryButton
-import com.ahmedbadr.myai.ui.components.ZunoSecondaryButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,16 +52,72 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.ahmedbadr.myai.swarm.CustomSquad
 import com.ahmedbadr.myai.swarm.SwarmRecipe
-import com.ahmedbadr.myai.swarm.CustomSquadPattern
+import com.ahmedbadr.myai.ui.components.ZunoBottomSheetDefaults
+import com.ahmedbadr.myai.ui.components.ZunoBottomSheetHeader
+import com.ahmedbadr.myai.ui.components.ZunoBottomSheetStickyFooter
+import com.ahmedbadr.myai.ui.components.ZunoCard
+import com.ahmedbadr.myai.ui.components.ZunoPrimaryButton
+import com.ahmedbadr.myai.ui.components.ZunoSecondaryButton
+import com.ahmedbadr.myai.ui.components.ZunoSelectablePill
+import com.ahmedbadr.myai.ui.components.ZunoSheetDragHandle
 import com.ahmedbadr.myai.ui.theme.ZunoDesignTokens
+import com.ahmedbadr.myai.ui.theme.tabularNums
 import java.io.File
+
+internal fun formatFocusNoteCounter(length: Int, maxChars: Int = 600): String {
+    val safeLength = length.coerceAtLeast(0)
+    val safeMax = maxChars.coerceAtLeast(1)
+    return "$safeLength / $safeMax"
+}
+
+private data class HorizontalEdgeFadeState(val showStart: Boolean, val showEnd: Boolean)
+
+private fun resolveHorizontalEdgeFadeState(value: Int, maxValue: Int): HorizontalEdgeFadeState =
+    HorizontalEdgeFadeState(showStart = value > 0, showEnd = value < maxValue)
+
+@Composable
+private fun HorizontalPillRow(
+    content: @Composable () -> Unit
+) {
+    val scrollState = rememberScrollState()
+    val fadeState = resolveHorizontalEdgeFadeState(scrollState.value, scrollState.maxValue)
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(scrollState),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            content()
+        }
+        if (fadeState.showStart) {
+            Box(
+                Modifier.align(Alignment.CenterStart).size(width = 16.dp, height = 44.dp)
+                    .drawWithContent {
+                        drawRect(Brush.horizontalGradient(listOf(ZunoBottomSheetDefaults.containerColor(), Color.Transparent)))
+                    }
+            )
+        }
+        if (fadeState.showEnd) {
+            Box(
+                Modifier.align(Alignment.CenterEnd).size(width = 16.dp, height = 44.dp)
+                    .drawWithContent {
+                        drawRect(Brush.horizontalGradient(listOf(Color.Transparent, ZunoBottomSheetDefaults.containerColor())))
+                    }
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,17 +157,25 @@ internal fun EscalateToAgentSheet(
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface
+        shape = ZunoBottomSheetDefaults.Shape,
+        containerColor = ZunoBottomSheetDefaults.containerColor(),
+        contentColor = ZunoBottomSheetDefaults.contentColor(),
+        dragHandle = { ZunoSheetDragHandle() }
     ) {
         Column(modifier = Modifier.fillMaxWidth().imePadding()) {
+            ZunoBottomSheetHeader(
+                title = "Escalate to Agent",
+                subtitle = "Turn this reply into a focused multi-agent run",
+                icon = Icons.Rounded.AutoAwesome,
+                accentColor = ZunoDesignTokens.AgentAccent,
+                onClose = onDismiss
+            )
             Column(
-                modifier = Modifier.weight(1f, fill = false).fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Escalate to Agent", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.large,
@@ -108,7 +183,7 @@ internal fun EscalateToAgentSheet(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(12.dp).animateContentSize(animationSpec = tween(180)),
                         verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         if (targetQuestionPreview.isNotBlank()) {
@@ -139,10 +214,7 @@ internal fun EscalateToAgentSheet(
                                 fontWeight = FontWeight.SemiBold
                             )
                             targetReplyAgentLabel?.takeIf { it.isNotBlank() }?.let { agentLabel ->
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = MaterialTheme.colorScheme.tertiaryContainer
-                                ) {
+                                Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.tertiaryContainer) {
                                     Text(
                                         agentLabel,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
@@ -162,55 +234,54 @@ internal fun EscalateToAgentSheet(
                             overflow = TextOverflow.Ellipsis,
                             onTextLayout = { if (it.hasVisualOverflow) replyHasOverflow = true }
                         )
-                        if (replyHasOverflow || replyExpanded || replyBody.length > 160 || replyBody.contains('\n')) {
-                            Text(
-                                if (replyExpanded) "Show less" else "Show more",
-                                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
-                                    replyExpanded = !replyExpanded
-                                }.padding(vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
+                        if (replyHasOverflow || replyExpanded || replyBody.length > 160 || replyBody.contains('\\n')) {
+                            val chevronRotation by animateFloatAsState(
+                                targetValue = if (replyExpanded) 180f else 0f,
+                                animationSpec = tween(180),
+                                label = "replyExpandChevron"
                             )
+                            Surface(
+                                onClick = { replyExpanded = !replyExpanded },
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                shape = ZunoDesignTokens.PillShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)
+                            ) {
+                                Row(
+                                    Modifier.defaultMinSize(minHeight = 30.dp).padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        if (replyExpanded) "Show less" else "Show more",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Icon(
+                                        Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp).rotate(chevronRotation),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = selectedRecipe == SwarmRecipe.WAR_ROOM,
-                        onClick = { selectedRecipe = SwarmRecipe.WAR_ROOM },
-                        label = { Text("War Room") }
-                    )
-                    FilterChip(
-                        selected = selectedRecipe == SwarmRecipe.DEEP_RESEARCH,
-                        onClick = { selectedRecipe = SwarmRecipe.DEEP_RESEARCH },
-                        label = { Text("Deep Analysis") }
-                    )
-                    FilterChip(
-                        selected = selectedRecipe == SwarmRecipe.BEST_OF_N,
-                        onClick = { selectedRecipe = SwarmRecipe.BEST_OF_N },
-                        label = { Text("Best-of-N") }
-                    )
-                    FilterChip(
-                        selected = selectedRecipe == SwarmRecipe.CUSTOM_SQUAD,
-                        onClick = { selectedRecipe = SwarmRecipe.CUSTOM_SQUAD },
-                        enabled = availableCustomSquads.isNotEmpty(),
-                        label = { Text("My Squad") }
-                    )
+                HorizontalPillRow {
+                    ZunoSelectablePill("War Room", selectedRecipe == SwarmRecipe.WAR_ROOM, { selectedRecipe = SwarmRecipe.WAR_ROOM }, accentColor = ZunoDesignTokens.AgentAccent)
+                    ZunoSelectablePill("Deep Analysis", selectedRecipe == SwarmRecipe.DEEP_RESEARCH, { selectedRecipe = SwarmRecipe.DEEP_RESEARCH }, accentColor = ZunoDesignTokens.AgentAccent)
+                    ZunoSelectablePill("Best-of-N", selectedRecipe == SwarmRecipe.BEST_OF_N, { selectedRecipe = SwarmRecipe.BEST_OF_N }, accentColor = ZunoDesignTokens.AgentAccent)
+                    ZunoSelectablePill("My Squad", selectedRecipe == SwarmRecipe.CUSTOM_SQUAD, { selectedRecipe = SwarmRecipe.CUSTOM_SQUAD }, accentColor = ZunoDesignTokens.AgentAccent)
                 }
                 if (selectedRecipe == SwarmRecipe.CUSTOM_SQUAD && availableCustomSquads.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
+                    HorizontalPillRow {
                         availableCustomSquads.forEach { squad ->
-                            FilterChip(
+                            ZunoSelectablePill(
+                                label = squad.name,
                                 selected = squad.id == activeSquad?.id,
                                 onClick = { selectedCustomSquadId = squad.id },
-                                label = { Text(squad.name) }
+                                accentColor = ZunoDesignTokens.AgentAccent
                             )
                         }
                     }
@@ -260,17 +331,23 @@ internal fun EscalateToAgentSheet(
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Focus instruction (optional)") },
                     placeholder = { Text("What should the agents pay special attention to?") },
+                    supportingText = {
+                        if (focusNote.isNotEmpty()) {
+                            Text(
+                                formatFocusNoteCounter(focusNote.length),
+                                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
                     minLines = 1,
                     maxLines = 3,
-                    shape = MaterialTheme.shapes.medium
+                    shape = MaterialTheme.shapes.medium,
+                    colors = zunoOutlinedTextFieldColors()
                 )
             }
-            HorizontalDivider(color = ZunoDesignTokens.HairlineDivider)
-            Column(
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            ZunoBottomSheetStickyFooter {
                 Text(
                     (if (targetQuestionPreview.isNotBlank()) {
                         "Includes original question + target reply"
@@ -285,31 +362,32 @@ internal fun EscalateToAgentSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (readyKeysCount <= 0) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
                     ) {
-                        Icon(
-                            Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                        Text(
-                            "No ready API keys available — check API & Quota in Settings.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                            Text(
+                                "No ready API keys available — check API & Quota in Settings.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ZunoSecondaryButton(onClick = onDismiss) { Text("Cancel", maxLines = 1) }
-                    ZunoPrimaryButton(
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ZunoSecondaryButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                        Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Button(
                         onClick = {
                             onLaunch(
                                 selectedRecipe,
@@ -318,8 +396,17 @@ internal fun EscalateToAgentSheet(
                             )
                         },
                         enabled = effectiveCanLaunch,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        shape = ZunoDesignTokens.PillShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ZunoDesignTokens.AgentAccent,
+                            contentColor = Color.White,
+                            disabledContainerColor = ZunoDesignTokens.AgentAccent.copy(alpha = 0.30f),
+                            disabledContentColor = Color.White.copy(alpha = 0.55f)
+                        )
                     ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(launchLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -338,32 +425,113 @@ internal fun MarkdownExportSheet(
     var includeTrace by remember(fileName, hasTrace) { mutableStateOf(true) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.background,
-        contentColor = MaterialTheme.colorScheme.onSurface
+        shape = ZunoBottomSheetDefaults.Shape,
+        containerColor = ZunoBottomSheetDefaults.containerColor(),
+        contentColor = ZunoBottomSheetDefaults.contentColor(),
+        dragHandle = { ZunoSheetDragHandle() }
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                .navigationBarsPadding().imePadding().padding(horizontal = 18.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text("Export Markdown (.md)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(fileName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (hasTrace) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("Include Agent Swarm Trace", style = MaterialTheme.typography.bodyMedium)
-                        Text("Collapsible <details> section for Obsidian & Notion · $traceCount trace(s)",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(modifier = Modifier.fillMaxWidth().imePadding()) {
+            ZunoBottomSheetHeader(
+                title = "Export Markdown (.md)",
+                subtitle = null,
+                icon = Icons.Rounded.Description,
+                accentColor = ZunoDesignTokens.ChatAccent,
+                onClose = onDismiss
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ZunoCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    borderColor = ZunoDesignTokens.SubtleBorder
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ZunoDesignTokens.ChatAccentContainer,
+                            border = BorderStroke(1.dp, ZunoDesignTokens.ChatAccentBorder)
+                        ) {
+                            Text(
+                                ".md",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = ZunoDesignTokens.ChatAccent
+                            )
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                fileName,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    textDirection = TextDirection.Content
+                                ),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                subtitle,
+                                style = MaterialTheme.typography.bodySmall.tabularNums(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    Switch(checked = includeTrace, onCheckedChange = { includeTrace = it })
+                }
+                if (hasTrace) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, ZunoDesignTokens.AgentAccentBorder.copy(alpha = 0.50f))
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp), tint = ZunoDesignTokens.AgentAccent)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("Include Agent Swarm Trace", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "Collapsible <details> section for Obsidian & Notion · $traceCount trace(s)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(checked = includeTrace, onCheckedChange = { includeTrace = it })
+                        }
+                    }
                 }
             }
-            ZunoPrimaryButton(text = "Save .md file", onClick = { onSaveFile(includeTrace) },
-                modifier = Modifier.fillMaxWidth())
-            ZunoSecondaryButton(onClick = { onShareFile(includeTrace) }, modifier = Modifier.fillMaxWidth()) {
-                Text("Share .md file")
+            ZunoBottomSheetStickyFooter {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ZunoSecondaryButton(
+                        onClick = { onShareFile(includeTrace) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share .md", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    ZunoPrimaryButton(
+                        onClick = { onSaveFile(includeTrace) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Save .md file", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
         }
     }
