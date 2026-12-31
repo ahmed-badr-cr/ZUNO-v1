@@ -1,24 +1,32 @@
 package com.ahmedbadr.myai.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,9 +37,69 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.ahmedbadr.myai.ui.theme.ZunoDesignTokens
+import com.ahmedbadr.myai.ui.theme.ZunoMotionTokens
+
+internal fun calculateResponsiveDropdownMaxHeightDp(screenHeightDp: Int): Int =
+    (screenHeightDp * 0.55f).toInt().coerceIn(420, 680)
+
+internal fun resolveSettingDropdownDisplayValue(value: String, options: List<Pair<String, String>>): String =
+    options.firstOrNull { it.first == value || it.second == value }?.second ?: value
+
+internal fun isSettingDropdownOptionSelected(optionKey: String, optionTitle: String, currentValue: String): Boolean =
+    optionKey == currentValue || optionTitle == currentValue
+
+@Composable
+internal fun ZunoPickerTrigger(
+    text: String,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(durationMillis = ZunoMotionTokens.FastMs),
+        label = "zunoPickerArrow"
+    )
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.minimumInteractiveComponentSize(),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (enabled) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(
+            1.dp,
+            if (expanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            else ZunoDesignTokens.ElevatedBorder
+        )
+    ) {
+        Row(
+            modifier = Modifier.defaultMinSize(minHeight = 40.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = text,
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp).rotate(arrowRotation)
+            )
+        }
+    }
+}
 
 internal enum class ZunoModelGroup(val header: String) {
     FAST_RECOMMENDED("Fast & Recommended"),
@@ -129,20 +197,31 @@ internal fun ZunoSettingDropdown(
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        OutlinedButton(onClick = { expanded = true }, shape = MaterialTheme.shapes.small) {
-            Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        ZunoElevatedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { (key, title) ->
-                DropdownMenuItem(
-                    text = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    onClick = { onSelect(key); expanded = false },
-                    trailingIcon = if (key == value) ({ Icon(Icons.Rounded.Check, contentDescription = null) }) else null,
-                    colors = MenuDefaults.itemColors(textColor = if (key == value) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface),
-                    modifier = Modifier.widthIn(min = 200.dp)
-                )
+        Box {
+            ZunoPickerTrigger(
+                text = resolveSettingDropdownDisplayValue(value, options),
+                expanded = expanded,
+                onClick = { expanded = true }
+            )
+            ZunoElevatedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { (key, title) ->
+                    val isSelected = isSettingDropdownOptionSelected(key, title, value)
+                    DropdownMenuItem(
+                        text = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        onClick = { onSelect(key); expanded = false },
+                        trailingIcon = if (isSelected) ({ Icon(Icons.Rounded.Check, contentDescription = null) }) else null,
+                        colors = MenuDefaults.itemColors(textColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface),
+                        modifier = Modifier.widthIn(min = 200.dp).background(
+                            if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else androidx.compose.ui.graphics.Color.Transparent
+                        )
+                    )
+                }
             }
         }
     }
@@ -162,14 +241,15 @@ internal fun ZunoGroupedModelDropdownMenu(
     ZunoElevatedDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        modifier = modifier.widthIn(min = 248.dp, max = 320.dp).heightIn(max = 420.dp)
+        modifier = modifier.widthIn(min = 248.dp, max = 320.dp).heightIn(max = calculateResponsiveDropdownMaxHeightDp(LocalConfiguration.current.screenHeightDp).dp)
     ) {
         if (topOption != null) {
             DropdownMenuItem(
                 text = { Text(topOption.second, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 onClick = { onSelectModel(topOption.first); onDismissRequest() },
                 trailingIcon = if (selectedModelId == topOption.first) ({ Icon(Icons.Rounded.Check, contentDescription = null) }) else null,
-                colors = MenuDefaults.itemColors(textColor = if (selectedModelId == topOption.first) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                colors = MenuDefaults.itemColors(textColor = if (selectedModelId == topOption.first) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface),
+                modifier = Modifier.background(if (selectedModelId == topOption.first) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent)
             )
             HorizontalDivider(color = ZunoDesignTokens.HairlineDivider)
         }
@@ -187,15 +267,24 @@ internal fun ZunoGroupedModelDropdownMenu(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(item.displayName, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (item.badge != null) {
-                                Surface(shape = ZunoDesignTokens.PillShape, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) {
-                                    Text(item.badge, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                                val badgeColors = when (item.badge) {
+                                    "Fastest" -> ZunoDesignTokens.StatusSuccessContainer to ZunoDesignTokens.StatusSuccess
+                                    "Heavy reasoning" -> ZunoDesignTokens.AgentAccentContainer to ZunoDesignTokens.AgentAccent
+                                    "Open" -> ZunoDesignTokens.ChatAccentContainer to ZunoDesignTokens.ChatAccent
+                                    "Preview" -> ZunoDesignTokens.StatusWarningContainer to ZunoDesignTokens.StatusWarning
+                                    "Legacy" -> ZunoDesignTokens.StatusMutedContainer to ZunoDesignTokens.StatusMuted
+                                    else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) to MaterialTheme.colorScheme.primary
+                                }
+                                Surface(shape = ZunoDesignTokens.PillShape, color = badgeColors.first) {
+                                    Text(item.badge, color = badgeColors.second, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
                                 }
                             }
                         }
                     },
                     onClick = { onSelectModel(item.id); onDismissRequest() },
                     trailingIcon = if (selectedModelId == item.id) ({ Icon(Icons.Rounded.Check, contentDescription = null) }) else null,
-                    colors = MenuDefaults.itemColors(textColor = if (selectedModelId == item.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                    colors = MenuDefaults.itemColors(textColor = if (selectedModelId == item.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface),
+                    modifier = Modifier.background(if (selectedModelId == item.id) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent)
                 )
             }
             if (index < sections.lastIndex) {
@@ -218,19 +307,23 @@ internal fun ZunoGroupedModelSettingDropdown(
     val selectedName = models.firstOrNull { it.first == selectedModelId }?.second
         ?: topOption?.takeIf { it.first == selectedModelId }?.second
         ?: selectedModelId
-    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        OutlinedButton(onClick = { expanded = true }, shape = MaterialTheme.shapes.small) {
-            Text(selectedName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box {
+            ZunoPickerTrigger(text = selectedName, expanded = expanded, onClick = { expanded = true })
+            ZunoGroupedModelDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                selectedModelId = selectedModelId,
+                models = models,
+                onSelectModel = { onSelectModel(it); expanded = false },
+                topOption = topOption
+            )
         }
-        ZunoGroupedModelDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            selectedModelId = selectedModelId,
-            models = models,
-            onSelectModel = { onSelectModel(it); expanded = false },
-            topOption = topOption
-        )
     }
 }
 
@@ -242,34 +335,44 @@ internal fun ZunoSafetyDropdown(
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        OutlinedButton(onClick = { expanded = true }, shape = MaterialTheme.shapes.small) {
-            Text(ZunoSafetyCatalog.selectedLabelFor(selectedThresholdKey), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        ZunoElevatedDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.widthIn(min = 236.dp)
-        ) {
-            ZunoSafetyCatalog.thresholds.forEach { option ->
-                DropdownMenuItem(
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                option.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (option.key == selectedThresholdKey) FontWeight.SemiBold else FontWeight.Medium
-                            )
-                            option.subtitle?.let {
-                                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Box {
+            ZunoPickerTrigger(
+                text = ZunoSafetyCatalog.selectedLabelFor(selectedThresholdKey),
+                expanded = expanded,
+                onClick = { expanded = true }
+            )
+            ZunoElevatedDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                modifier = Modifier.widthIn(min = 236.dp)
+            ) {
+                ZunoSafetyCatalog.thresholds.forEach { option ->
+                    val isSelected = option.key == selectedThresholdKey
+                    DropdownMenuItem(
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    option.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                                option.subtitle?.let {
+                                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
                             }
-                        }
-                    },
-                    onClick = { onSelectThreshold(option.key); expanded = false },
-                    trailingIcon = if (option.key == selectedThresholdKey) ({ Icon(Icons.Rounded.Check, contentDescription = null) }) else null,
-                    colors = MenuDefaults.itemColors(textColor = if (option.key == selectedThresholdKey) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                )
+                        },
+                        onClick = { onSelectThreshold(option.key); expanded = false },
+                        trailingIcon = if (isSelected) ({ Icon(Icons.Rounded.Check, contentDescription = null) }) else null,
+                        colors = MenuDefaults.itemColors(textColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface),
+                        modifier = Modifier.background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent)
+                    )
+                }
             }
         }
     }

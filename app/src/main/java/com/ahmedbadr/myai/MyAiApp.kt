@@ -56,7 +56,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -3245,7 +3246,7 @@ fun MyAiApp(
                     else -> context.findActivity()?.moveTaskToBack(true)
                 }
             }
-            Scaffold(modifier = Modifier.imePadding()) { innerPadding ->
+            Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
                 Box(Modifier.fillMaxSize()) {
                 if (showSettings) {
                     SettingsScreen(

@@ -1,46 +1,96 @@
 package com.ahmedbadr.myai.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.ColumnScope
 import com.ahmedbadr.myai.ui.theme.ZunoDesignTokens
+import com.ahmedbadr.myai.ui.theme.ZunoMotionTokens
+
+internal enum class ZunoCardVariant { DEFAULT, ELEVATED, SUBTLE }
 
 @Composable
 internal fun ZunoCard(
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-    contentPadding: androidx.compose.foundation.layout.PaddingValues = androidx.compose.foundation.layout.PaddingValues(16.dp),
+    containerColor: Color = Color.Unspecified,
+    borderColor: Color = Color.Unspecified,
+    contentPadding: PaddingValues = PaddingValues(16.dp),
     verticalSpacing: Dp = 12.dp,
+    variant: ZunoCardVariant = ZunoCardVariant.DEFAULT,
+    specularTopBorder: Boolean = (variant == ZunoCardVariant.ELEVATED),
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val resolvedContainerColor = if (containerColor != Color.Unspecified) {
+        containerColor
+    } else {
+        when (variant) {
+            ZunoCardVariant.DEFAULT -> MaterialTheme.colorScheme.surfaceContainer
+            ZunoCardVariant.ELEVATED -> MaterialTheme.colorScheme.surfaceContainerHigh
+            ZunoCardVariant.SUBTLE -> MaterialTheme.colorScheme.surfaceContainerLow
+        }
+    }
+    val resolvedBorderColor = if (borderColor != Color.Unspecified) {
+        borderColor
+    } else {
+        when (variant) {
+            ZunoCardVariant.DEFAULT -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            ZunoCardVariant.ELEVATED -> ZunoDesignTokens.ElevatedBorder
+            ZunoCardVariant.SUBTLE -> ZunoDesignTokens.SubtleBorder
+        }
+    }
+    val cardShape = MaterialTheme.shapes.large
     Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.large,
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor)
+        modifier = modifier
+            .clip(cardShape)
+            .then(
+                if (specularTopBorder) {
+                    Modifier
+                        .background(ZunoDesignTokens.ElevatedSurfaceSheen)
+                        .drawWithContent {
+                            drawContent()
+                            drawLine(
+                                color = ZunoDesignTokens.SpecularTopBorder,
+                                start = Offset(0f, 0.5.dp.toPx()),
+                                end = Offset(size.width, 0.5.dp.toPx()),
+                                strokeWidth = 1.dp.toPx()
+                            )
+                        }
+                } else {
+                    Modifier
+                }
+            ),
+        shape = cardShape,
+        color = resolvedContainerColor,
+        border = BorderStroke(1.dp, resolvedBorderColor)
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(contentPadding),
@@ -65,7 +115,11 @@ internal fun ZunoSectionHeader(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
-            modifier = Modifier.size(36.dp).clip(MaterialTheme.shapes.small).background(iconContainerColor),
+            modifier = Modifier
+                .size(36.dp)
+                .clip(MaterialTheme.shapes.small)
+                .background(iconContainerColor)
+                .border(1.dp, iconTint.copy(alpha = 0.22f), MaterialTheme.shapes.small),
             contentAlignment = Alignment.Center
         ) {
             androidx.compose.material3.Icon(
@@ -91,24 +145,65 @@ internal fun ZunoSelectablePill(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    accentColor: Color = MaterialTheme.colorScheme.primary
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    leadingIcon: ImageVector? = null,
+    showStatusDot: Boolean = false
 ) {
-    val containerColor = if (selected) accentColor.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerHigh
-    val contentColor = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
+    val targetContainerColor = if (selected) accentColor.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerHigh
+    val targetBorderColor = if (selected) accentColor.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+    val targetContentColor = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
+    val animatedContainerColor by animateColorAsState(
+        targetValue = targetContainerColor,
+        animationSpec = tween(durationMillis = ZunoMotionTokens.FastMs),
+        label = "zunoSelectablePillContainer"
+    )
+    val animatedBorderColor by animateColorAsState(
+        targetValue = targetBorderColor,
+        animationSpec = tween(durationMillis = ZunoMotionTokens.FastMs),
+        label = "zunoSelectablePillBorder"
+    )
+    val animatedContentColor by animateColorAsState(
+        targetValue = targetContentColor,
+        animationSpec = tween(durationMillis = ZunoMotionTokens.FastMs),
+        label = "zunoSelectablePillContent"
+    )
     Surface(
-        modifier = modifier.clip(ZunoDesignTokens.PillShape).clickable(onClick = onClick),
+        onClick = onClick,
+        modifier = modifier.minimumInteractiveComponentSize(),
         shape = ZunoDesignTokens.PillShape,
-        color = containerColor,
-        border = BorderStroke(1.dp, if (selected) accentColor.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        color = animatedContainerColor,
+        contentColor = animatedContentColor,
+        border = BorderStroke(1.dp, animatedBorderColor)
     ) {
-        Text(
-            text = label,
-            modifier = Modifier.defaultMinSize(minHeight = 36.dp).padding(horizontal = 14.dp, vertical = 8.dp),
-            color = contentColor,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            modifier = Modifier
+                .defaultMinSize(minHeight = 38.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+        ) {
+            if (leadingIcon != null) {
+                androidx.compose.material3.Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = animatedContentColor
+                )
+            } else if (showStatusDot) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .background(animatedContentColor, CircleShape)
+                )
+            }
+            Text(
+                text = label,
+                color = animatedContentColor,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
