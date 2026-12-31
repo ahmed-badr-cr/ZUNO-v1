@@ -402,7 +402,7 @@ internal fun InChatSearchBar(query: String, onQueryChange: (String) -> Unit, mat
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface, textDirection = TextDirection.Content),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary))
             }
-            if (query.isNotEmpty()) IconButton(Modifier.minimumInteractiveComponentSize().size(32.dp), onClick = { onQueryChange("") }) {
+            if (query.isNotEmpty()) IconButton(onClick = { onQueryChange("") }, modifier = Modifier.minimumInteractiveComponentSize().size(32.dp)) {
                 Surface(Modifier.size(18.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Close, "Clear search query", Modifier.size(12.dp)) }
                 }
@@ -413,13 +413,13 @@ internal fun InChatSearchBar(query: String, onQueryChange: (String) -> Unit, mat
                     Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall.tabularNums(),
                     color = if (matchCount == 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            IconButton(Modifier.minimumInteractiveComponentSize().size(36.dp), enabled = matchCount > 0, onClick = onPrevious) {
+            IconButton(onClick = onPrevious, modifier = Modifier.minimumInteractiveComponentSize().size(36.dp), enabled = matchCount > 0) {
                 Icon(Icons.Rounded.KeyboardArrowUp, "Previous match", Modifier.size(20.dp))
             }
-            IconButton(Modifier.minimumInteractiveComponentSize().size(36.dp), enabled = matchCount > 0, onClick = onNext) {
+            IconButton(onClick = onNext, modifier = Modifier.minimumInteractiveComponentSize().size(36.dp), enabled = matchCount > 0) {
                 Icon(Icons.Rounded.KeyboardArrowDown, "Next match", Modifier.size(20.dp))
             }
-            IconButton(Modifier.minimumInteractiveComponentSize().size(36.dp), onClick = onClose) {
+            IconButton(onClick = onClose, modifier = Modifier.minimumInteractiveComponentSize().size(36.dp)) {
                 Icon(Icons.Rounded.Close, "Close search", Modifier.size(18.dp))
             }
         }
