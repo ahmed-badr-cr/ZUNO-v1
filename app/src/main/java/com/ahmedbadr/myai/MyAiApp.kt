@@ -56,6 +56,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.padding
@@ -3082,6 +3083,8 @@ fun MyAiApp(
                 gesturesEnabled = !isSending && !isPreparingSend && !isForking && !isBranchOrCompactionBusy && !isTranscribing && !isAnalyzingAudio && liveVoiceSession == null && !isLiveVoiceConnecting,
                 drawerContent = {
                     ModalDrawerSheet(
+                        modifier = Modifier.width(zunoResponsiveDrawerWidthDp()).zunoDrawerTrailingEdgeBorder(),
+                        drawerShape = ZunoDrawerShape,
                         drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         drawerContentColor = MaterialTheme.colorScheme.onSurface
                     ) {
