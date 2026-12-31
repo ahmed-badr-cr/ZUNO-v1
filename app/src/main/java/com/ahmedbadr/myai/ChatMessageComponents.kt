@@ -512,7 +512,9 @@ internal fun MessageBubble(
                 }
             }
         }
-    }    @Composable
+    }
+
+    @Composable
     fun MessageBody(modifier: Modifier, includeAttachments: Boolean = true) {
         Column(modifier = modifier.animateContentSize(tween(180)), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (includeAttachments) MessageAttachments()
