@@ -1,20 +1,25 @@
 package com.ahmedbadr.myai
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -26,9 +31,9 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,12 +42,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,14 +57,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ahmedbadr.myai.ui.components.ZunoBottomSheetDefaults
+import com.ahmedbadr.myai.ui.components.ZunoBottomSheetHeader
+import com.ahmedbadr.myai.ui.components.ZunoBottomSheetStickyFooter
 import com.ahmedbadr.myai.ui.components.ZunoPrimaryButton
+import com.ahmedbadr.myai.ui.components.ZunoSecondaryButton
+import com.ahmedbadr.myai.ui.components.ZunoSheetDragHandle
 import com.ahmedbadr.myai.ui.theme.ZunoDesignTokens
+import com.ahmedbadr.myai.ui.theme.tabularNums
 import java.util.Locale
 
 internal fun formatContextMeterTokens(tokens: Int): String = when {
@@ -69,6 +84,14 @@ internal fun formatContextMeterTokens(tokens: Int): String = when {
     else -> "$tokens"
 }
 
+internal fun formatCheckpointSummarySupportingText(charCount: Int, maxChars: Int = 24_000): String {
+    val safeChars = charCount.coerceAtLeast(0)
+    val safeMax = maxChars.coerceAtLeast(1)
+    val approxTokens = if (safeChars == 0) 0 else ((safeChars + 3) / 4).coerceAtLeast(1)
+    return String.format(Locale.US, "%,d / %,d chars · ~%s tok", safeChars, safeMax, formatContextMeterTokens(approxTokens))
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatContextMeterCard(
     breakdown: ContextMeterBreakdown,
@@ -86,11 +109,14 @@ internal fun ChatContextMeterCard(
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val accentColor = when {
-        breakdown.isOverCompactionThreshold -> Color(0xFFF87171)
-        breakdown.isApproachingCompaction -> Color(0xFFF59E0B)
+    val targetAccentColor = when {
+        breakdown.isOverCompactionThreshold -> MaterialTheme.colorScheme.error
+        breakdown.isApproachingCompaction -> ZunoDesignTokens.StatusWarning
         else -> MaterialTheme.colorScheme.primary
     }
+    val accentColor by animateColorAsState(targetAccentColor, animationSpec = tween(180), label = "contextMeterAccent")
+    val systemFraction by animateFloatAsState(breakdown.systemAndAttachmentsFraction.coerceIn(0f, 1f), animationSpec = tween(180), label = "contextMeterSystemFraction")
+    val messageFraction by animateFloatAsState(breakdown.messagesFraction.coerceAtLeast(0f), animationSpec = tween(180), label = "contextMeterMessageFraction")
     val borderColor = accentColor.copy(alpha = 0.30f)
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
     Surface(
@@ -121,7 +147,7 @@ internal fun ChatContextMeterCard(
                     else "Context ${breakdown.usedPercent}% · ${formatContextMeterTokens(breakdown.usedTokens)} / ${formatContextMeterTokens(breakdown.effectiveCeilingTokens)}" +
                         if (breakdown.isTpmConstrained) " TPM" else "",
                     modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.tabularNums(),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -140,10 +166,11 @@ internal fun ChatContextMeterCard(
                         )
                     }
                 }
+                val chevronRotation by animateFloatAsState(if (expanded) 180f else 0f, animationSpec = tween(160), label = "contextMeterChevron")
                 Icon(
-                    if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    Icons.Rounded.KeyboardArrowDown,
                     contentDescription = if (expanded) "Collapse context meter" else "Expand context meter",
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(16.dp).rotate(chevronRotation),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -158,66 +185,62 @@ internal fun ChatContextMeterCard(
                     ) {
                         drawRect(trackColor)
                         val bufferStartX = size.width * AUTO_COMPACT_TRIGGER_RATIO
-                        drawRect(
-                            color = Color(0xFFF59E0B).copy(alpha = 0.12f),
-                            topLeft = androidx.compose.ui.geometry.Offset(bufferStartX, 0f),
-                            size = androidx.compose.ui.geometry.Size(size.width - bufferStartX, size.height)
-                        )
-                        val hatchColor = Color(0xFFF59E0B).copy(alpha = 0.38f)
+                        drawRect(color = ZunoDesignTokens.StatusWarning.copy(alpha = 0.12f), topLeft = Offset(bufferStartX, 0f), size = Size(size.width - bufferStartX, size.height))
+                        val hatchColor = ZunoDesignTokens.StatusWarning.copy(alpha = 0.38f)
                         val spacing = 7.dp.toPx()
-                        var x = bufferStartX - size.height
-                        while (x < size.width) {
-                            drawLine(
-                                color = hatchColor,
-                                start = androidx.compose.ui.geometry.Offset(x, size.height),
-                                end = androidx.compose.ui.geometry.Offset(x + size.height, 0f),
-                                strokeWidth = 1.5.dp.toPx(),
-                                cap = StrokeCap.Square
-                            )
-                            x += spacing
+                        clipRect(left = bufferStartX, top = 0f, right = size.width, bottom = size.height) {
+                            var x = bufferStartX - size.height
+                            while (x < size.width) {
+                                drawLine(color = hatchColor, start = Offset(x, size.height), end = Offset(x + size.height, 0f), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Square)
+                                x += spacing
+                            }
                         }
-                        drawLine(
-                            color = Color(0xFFF59E0B).copy(alpha = 0.65f),
-                            start = androidx.compose.ui.geometry.Offset(bufferStartX, 0f),
-                            end = androidx.compose.ui.geometry.Offset(bufferStartX, size.height),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                        val systemWidth = size.width * breakdown.systemAndAttachmentsFraction.coerceIn(0f, 1f)
-                        val messageWidth = size.width * breakdown.messagesFraction.coerceAtLeast(0f)
-                        drawRect(Color(0xFF818CF8), size = androidx.compose.ui.geometry.Size(systemWidth, size.height))
-                        drawRect(
-                            color = accentColor,
-                            topLeft = androidx.compose.ui.geometry.Offset(systemWidth, 0f),
-                            size = androidx.compose.ui.geometry.Size(messageWidth.coerceAtMost(size.width - systemWidth), size.height)
-                        )
+                        drawLine(color = ZunoDesignTokens.StatusWarning.copy(alpha = 0.65f), start = Offset(bufferStartX, 0f), end = Offset(bufferStartX, size.height), strokeWidth = 1.dp.toPx())
+                        val systemWidth = size.width * systemFraction
+                        val messageWidth = size.width * messageFraction
+                        drawRect(ZunoDesignTokens.AgentAccent, size = Size(systemWidth, size.height))
+                        val visibleMessageWidth = messageWidth.coerceAtMost(size.width - systemWidth)
+                        drawRect(color = accentColor, topLeft = Offset(systemWidth, 0f), size = Size(visibleMessageWidth, size.height))
+                        if (systemWidth > 0f && visibleMessageWidth > 0f) {
+                            drawLine(color = Color.Black.copy(alpha = 0.72f), start = Offset(systemWidth, 0f), end = Offset(systemWidth, size.height), strokeWidth = 1.dp.toPx())
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF818CF8)))
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(ZunoDesignTokens.AgentAccent))
                         Text(
                             "System & files: ${formatContextMeterTokens(breakdown.systemAndAttachmentsTokens)}",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.tabularNums(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Box(Modifier.size(6.dp).clip(CircleShape).background(accentColor))
                         Text(
                             "Messages: ${formatContextMeterTokens(breakdown.messagesTokens)}",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.tabularNums(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            if (breakdown.usesMeasuredPromptAnchor) "Measured" else "Est.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Surface(
+                            shape = ZunoDesignTokens.PillShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)
+                        ) {
+                            Text(
+                                if (breakdown.usesMeasuredPromptAnchor) "Measured" else "Est.",
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -226,7 +249,7 @@ internal fun ChatContextMeterCard(
                     ) {
                         Text(
                             "Free before compact: ${formatContextMeterTokens(breakdown.freeBeforeCompactionTokens)}",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.tabularNums(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
@@ -244,31 +267,22 @@ internal fun ChatContextMeterCard(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            IconButton(onClick = onDismissStatusMessage, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = onDismissStatusMessage, modifier = Modifier.minimumInteractiveComponentSize().size(38.dp)) {
                                 Icon(Icons.Rounded.Close, "Dismiss status", Modifier.size(16.dp))
                             }
                         }
                     }
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        ZunoPrimaryButton(
-                            text = if (isAutoCompacting) "Compacting..." else "Compact Now",
-                            icon = Icons.Rounded.Compress,
-                            enabled = canCompactNow && !isAutoCompacting,
-                            onClick = onCompactNow,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        )
+                        ZunoPrimaryButton(text = if (isAutoCompacting) "Compacting..." else "Compact Now", icon = Icons.Rounded.Compress, enabled = canCompactNow && !isAutoCompacting, onClick = onCompactNow, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp))
                         if (hasActiveCheckpoint) {
-                            OutlinedButton(
-                                onClick = onOpenCheckpoint,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
+                            ZunoSecondaryButton(onClick = onOpenCheckpoint, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
                                 Icon(Icons.Rounded.History, null, Modifier.size(16.dp))
                                 Spacer(Modifier.size(5.dp))
-                                Text("Checkpoint (${breakdown.compactedMessageCount})", maxLines = 1)
+                                Text("Checkpoint (${breakdown.compactedMessageCount})", style = MaterialTheme.typography.labelLarge.tabularNums(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         if (showManualBranchAction) {
@@ -298,25 +312,26 @@ internal fun ContextCompactionDividerRow(
     ) {
         HorizontalDivider(Modifier.weight(1f), color = ZunoDesignTokens.HairlineDivider)
         Surface(
-            modifier = Modifier.clip(ZunoDesignTokens.PillShape).clickable(onClick = onClick),
+            modifier = Modifier.clip(ZunoDesignTokens.PillShape).clickable(onClick = onClick).defaultMinSize(minHeight = 36.dp),
             shape = ZunoDesignTokens.PillShape,
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+            border = BorderStroke(1.dp, ZunoDesignTokens.ElevatedBorder)
         ) {
             Row(
-                Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Icon(Icons.Rounded.Bolt, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                 Text(
                     "Compacted $compactedMessageCount earlier messages · View / Edit",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.tabularNums(),
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f))
             }
         }
         HorizontalDivider(Modifier.weight(1f), color = ZunoDesignTokens.HairlineDivider)
@@ -338,36 +353,31 @@ internal fun ContextCheckpointSheet(
     var showUndoConfirm by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface
+        shape = ZunoBottomSheetDefaults.Shape,
+        containerColor = ZunoBottomSheetDefaults.containerColor(),
+        contentColor = ZunoBottomSheetDefaults.contentColor(),
+        dragHandle = { ZunoSheetDragHandle() }
     ) {
         Column(Modifier.fillMaxWidth().imePadding()) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 2.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            ZunoBottomSheetHeader(
+                title = "Context Checkpoint",
+                subtitle = "Compacted ${checkpoint.compactedMessageCount} earlier messages",
+                icon = Icons.Rounded.History,
+                accentColor = ZunoDesignTokens.ChatAccent,
+                onClose = onDismiss
+            )
+            Column(
+                Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Context Checkpoint", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer, border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)) {
                     Text(
-                        "Compacted ${checkpoint.compactedMessageCount} earlier messages",
+                        "Messages above the divider stay saved in your chat history for search, copy, and Markdown export. New requests send this checkpoint summary plus your latest messages.",
+                        modifier = Modifier.padding(12.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Close checkpoint")
-                }
-            }
-            Column(
-                Modifier.weight(1f, fill = false).fillMaxWidth()
-                    .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    "Messages above the divider stay saved in your chat history for search, copy, and Markdown export. New requests send this checkpoint summary plus your latest messages.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 OutlinedTextField(
                     value = summaryDraft,
                     onValueChange = { if (it.length <= 24_000) summaryDraft = it },
@@ -378,30 +388,22 @@ internal fun ContextCheckpointSheet(
                     maxLines = 14,
                     shape = RoundedCornerShape(14.dp),
                     colors = zunoOutlinedTextFieldColors(),
-                    supportingText = { Text("${summaryDraft.length} chars") }
+                    supportingText = { Text(formatCheckpointSummarySupportingText(summaryDraft.length), style = MaterialTheme.typography.labelSmall.tabularNums()) }
                 )
             }
-            HorizontalDivider(color = ZunoDesignTokens.HairlineDivider)
-            Row(
-                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(
-                    enabled = !isBusy,
-                    onClick = { showUndoConfirm = true },
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFF87171))
-                ) {
-                    Icon(Icons.Rounded.Undo, null, Modifier.size(17.dp))
-                    Spacer(Modifier.size(5.dp))
-                    Text("Undo")
+            ZunoBottomSheetStickyFooter {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(enabled = !isBusy, onClick = { showUndoConfirm = true }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                        Icon(Icons.Rounded.Undo, null, Modifier.size(17.dp))
+                        Spacer(Modifier.size(5.dp))
+                        Text("Undo")
+                    }
+                    ZunoPrimaryButton(
+                        text = "Save",
+                        enabled = !isBusy && summaryDraft.trim().isNotBlank() && summaryDraft.trim() != checkpoint.summaryText.trim(),
+                        onClick = { onSaveEditedSummary(summaryDraft.trim()) }
+                    )
                 }
-                ZunoPrimaryButton(
-                    text = "Save",
-                    enabled = !isBusy && summaryDraft.trim().isNotBlank() &&
-                        summaryDraft.trim() != checkpoint.summaryText.trim(),
-                    onClick = { onSaveEditedSummary(summaryDraft.trim()) }
-                )
             }
         }
     }
