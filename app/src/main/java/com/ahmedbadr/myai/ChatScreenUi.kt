@@ -1163,6 +1163,8 @@ internal fun ChatComposer(
     )
     val showYouTubeChip = supportsYouTubeUrl && detectedYouTubeCount > 0
     val showWebUrlSuggestionChip = supportsUrlContext && !urlContextEnabled && detectedWebUrlCount > 0
+    val chatChipScrollState = rememberScrollState()
+    val chatChipFades = resolveHorizontalEdgeFadeState(chatChipScrollState.value, chatChipScrollState.maxValue)
     if (!showWelcome && contextMeterBreakdown != null) {
         ChatContextMeterCard(
             breakdown = contextMeterBreakdown,
@@ -1205,20 +1207,21 @@ internal fun ChatComposer(
         SharedContentPresetStrip(onApplyPreset = onApplySharedPreset, onDismiss = onDismissSharedPresets)
     }
     if ((supportsGoogleSearch && googleSearchEnabled) || (supportsUrlContext && urlContextEnabled) || (tokenState != null && contextMeterBreakdown == null) || showYouTubeChip || showWebUrlSuggestionChip || (showCompactAction && contextMeterBreakdown == null)) {
+        Box(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().horizontalScroll(chatChipScrollState),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (supportsGoogleSearch && googleSearchEnabled) {
                 Surface(
-                    modifier = Modifier.clickable(onClick = onToggleGoogleSearch),
-                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.clip(ZunoDesignTokens.PillShape).clickable(onClick = onToggleGoogleSearch),
+                    shape = ZunoDesignTokens.PillShape,
                     color = MaterialTheme.colorScheme.primaryContainer,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
                 ) {
                     Row(
-                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        Modifier.defaultMinSize(minHeight = 32.dp).padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
@@ -1230,13 +1233,13 @@ internal fun ChatComposer(
             }
             if (supportsUrlContext && urlContextEnabled) {
                 Surface(
-                    modifier = Modifier.clickable(onClick = onToggleUrlContext),
-                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.clip(ZunoDesignTokens.PillShape).clickable(onClick = onToggleUrlContext),
+                    shape = ZunoDesignTokens.PillShape,
                     color = MaterialTheme.colorScheme.primaryContainer,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
                 ) {
                     Row(
-                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        Modifier.defaultMinSize(minHeight = 32.dp).padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
@@ -1266,26 +1269,47 @@ internal fun ChatComposer(
                 if (showCompactAction) CompactContextPill(enabled = canCompact, onClick = onCompact)
             }
         }
+        if (chatChipFades.showStart) Box(Modifier.align(Alignment.CenterStart).width(16.dp).fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.background, Color.Transparent))))
+        if (chatChipFades.showEnd) Box(Modifier.align(Alignment.CenterEnd).width(16.dp).fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background))))
+        }
     }
+    var chatInputFocused by remember { mutableStateOf(false) }
+    val chatComposerBorder by animateColorAsState(
+        targetValue = if (chatInputFocused) ZunoDesignTokens.ChatAccent else ZunoDesignTokens.ElevatedBorder,
+        animationSpec = tween(160), label = "chatComposerBorder"
+    )
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
+        border = BorderStroke(if (chatInputFocused) 1.25.dp else 1.dp, chatComposerBorder)
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Bottom
         ) {
             Box {
+                val toolsIconRotation by animateFloatAsState(
+                    targetValue = if (toolsExpanded) 45f else 0f,
+                    animationSpec = tween(160), label = "chatToolsIconRotation"
+                )
+                val toolsContainerTarget = if (toolsExpanded) ZunoDesignTokens.ChatAccentContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (canOpenTools) 1f else 0.45f)
+                val toolsIconTarget = if (toolsExpanded) ZunoDesignTokens.ChatAccent
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = if (canOpenTools) 1f else 0.4f)
+                val toolsBorderTarget = if (toolsExpanded) ZunoDesignTokens.ChatAccentBorder else Color.Transparent
+                val toolsContainerColor by animateColorAsState(toolsContainerTarget, animationSpec = tween(ZunoMotionTokens.FastMs), label = "chatToolsContainer")
+                val toolsIconColor by animateColorAsState(toolsIconTarget, animationSpec = tween(ZunoMotionTokens.FastMs), label = "chatToolsIcon")
+                val toolsBorderColor by animateColorAsState(toolsBorderTarget, animationSpec = tween(ZunoMotionTokens.FastMs), label = "chatToolsBorder")
                 Surface(
-                    modifier = Modifier.size(42.dp),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (canOpenTools) 1f else 0.45f)
+                    modifier = Modifier.size(42.dp), shape = CircleShape, color = toolsContainerColor,
+                    border = BorderStroke(1.dp, toolsBorderColor)
                 ) {
                     IconButton(modifier = Modifier.fillMaxSize(), enabled = canOpenTools, onClick = { onToolsExpandedChange(true) }) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Open tools", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (canOpenTools) 1f else 0.4f))
+                        Icon(Icons.Rounded.Add, contentDescription = "Open tools", modifier = Modifier.size(20.dp).rotate(toolsIconRotation), tint = toolsIconColor)
                     }
                 }
                 ZunoElevatedDropdownMenu(
@@ -1293,105 +1317,78 @@ internal fun ChatComposer(
                     onDismissRequest = { onToolsExpandedChange(false) },
                     offset = DpOffset(0.dp, (-12).dp)
                 ) {
-                    DropdownMenuItem(
-                        text = { Text("Live transcription") },
+                    Text("VOICE & AUDIO", modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)))
+                    DropdownMenuItem(text = { Text("Live transcription") },
                         leadingIcon = { Icon(Icons.Rounded.Mic, contentDescription = null) },
-                        enabled = canStartLiveTranscription,
-                        onClick = onLiveTranscription
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Live voice") },
+                        enabled = canStartLiveTranscription, onClick = onLiveTranscription)
+                    DropdownMenuItem(text = { Text("Live voice") },
                         leadingIcon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
-                        enabled = canStartLiveVoice,
-                        onClick = onLiveVoice
-                    )
+                        enabled = canStartLiveVoice, onClick = onLiveVoice)
                     if (canAttachLiveVoiceContext) {
                         DropdownMenuItem(
                             text = { Text(if (liveVoiceAttachChatContext) "Voice chat context (On)" else "Voice chat context (Off)") },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Rounded.History,
-                                    contentDescription = null,
-                                    tint = if (liveVoiceAttachChatContext) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            trailingIcon = if (liveVoiceAttachChatContext) {
-                                {
-                                    Icon(
-                                        Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            } else null,
+                            leadingIcon = { Icon(Icons.Rounded.History, contentDescription = null,
+                                tint = if (liveVoiceAttachChatContext) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) },
+                            trailingIcon = if (liveVoiceAttachChatContext) { { Icon(Icons.Rounded.Check, contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary) } } else null,
                             enabled = canOpenTools,
-                            onClick = {
-                                onToolsExpandedChange(false)
-                                onToggleLiveVoiceAttachChatContext()
-                            }
+                            onClick = { onToolsExpandedChange(false); onToggleLiveVoiceAttachChatContext() }
                         )
                     }
-                    if (supportsImageInput) DropdownMenuItem(
-                        text = { Text("Add image") },
-                        leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
-                        enabled = canAddImage,
-                        onClick = onAddImage
-                    )
-                    if (supportsPdfInput) DropdownMenuItem(
-                        text = { Text("Add PDF") },
-                        leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
-                        enabled = canAddDocument,
-                        onClick = onAddPdf
-                    )
-                    if (supportsOfficeInput) DropdownMenuItem(
-                        text = { Text("Add Office doc") },
-                        leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
-                        enabled = canAddDocument,
-                        onClick = onAddOfficeDocument
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Add text / code") },
-                        leadingIcon = { Icon(Icons.Rounded.Code, contentDescription = null) },
-                        enabled = canAddDocument,
-                        onClick = onAddTextDocument
-                    )
-                    if (supportsGoogleSearch) DropdownMenuItem(
-                        text = { Text(if (googleSearchEnabled) "Google Search (On)" else "Google Search") },
-                        leadingIcon = { Icon(Icons.Rounded.Public, contentDescription = null, tint = if (googleSearchEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) },
-                        trailingIcon = if (googleSearchEnabled) { { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) } } else null,
-                        enabled = canOpenTools,
-                        onClick = { onToolsExpandedChange(false); onToggleGoogleSearch() }
-                    )
-                    if (supportsUrlContext) DropdownMenuItem(
-                        text = { Text(if (urlContextEnabled) "URL Context (On)" else "URL Context") },
-                        leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null, tint = if (urlContextEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) },
-                        trailingIcon = if (urlContextEnabled) { { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) } } else null,
-                        enabled = canOpenTools,
-                        onClick = { onToolsExpandedChange(false); onToggleUrlContext() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Audio to text") },
+                    DropdownMenuItem(text = { Text("Audio to text") },
                         leadingIcon = { Icon(Icons.Rounded.AudioFile, contentDescription = null) },
-                        enabled = canUseAudioToText,
-                        onClick = onAudioToText
-                    )
+                        enabled = canUseAudioToText, onClick = onAudioToText)
+                    HorizontalDivider(color = ZunoDesignTokens.HairlineDivider)
+                    Text("ATTACHMENTS", modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)))
+                    if (supportsImageInput) DropdownMenuItem(text = { Text("Add image") },
+                        leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                        enabled = canAddImage, onClick = onAddImage)
+                    if (supportsPdfInput) DropdownMenuItem(text = { Text("Add PDF") },
+                        leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
+                        enabled = canAddDocument, onClick = onAddPdf)
+                    if (supportsOfficeInput) DropdownMenuItem(text = { Text("Add Office doc") },
+                        leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
+                        enabled = canAddDocument, onClick = onAddOfficeDocument)
+                    DropdownMenuItem(text = { Text("Add text / code") },
+                        leadingIcon = { Icon(Icons.Rounded.Code, contentDescription = null) },
+                        enabled = canAddDocument, onClick = onAddTextDocument)
+                    if (supportsGoogleSearch || supportsUrlContext) {
+                        HorizontalDivider(color = ZunoDesignTokens.HairlineDivider)
+                        Text("WEB & LINKS", modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)))
+                        if (supportsGoogleSearch) DropdownMenuItem(
+                            text = { Text(if (googleSearchEnabled) "Google Search (On)" else "Google Search") },
+                            leadingIcon = { Icon(Icons.Rounded.Public, contentDescription = null, tint = if (googleSearchEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) },
+                            trailingIcon = if (googleSearchEnabled) { { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) } } else null,
+                            enabled = canOpenTools, onClick = { onToolsExpandedChange(false); onToggleGoogleSearch() })
+                        if (supportsUrlContext) DropdownMenuItem(
+                            text = { Text(if (urlContextEnabled) "URL Context (On)" else "URL Context") },
+                            leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null, tint = if (urlContextEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) },
+                            trailingIcon = if (urlContextEnabled) { { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) } } else null,
+                            enabled = canOpenTools, onClick = { onToolsExpandedChange(false); onToggleUrlContext() })
+                    }
                 }
             }
-            Box(Modifier.weight(1f).padding(horizontal = 5.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.weight(1f).defaultMinSize(minHeight = 42.dp).padding(horizontal = 5.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
                 if (draft.isEmpty()) Text("Type your message...", style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 BasicTextField(
                     value = draft,
                     onValueChange = onDraftChange,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().onFocusChanged { chatInputFocused = it.isFocused },
                     enabled = canEditText,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface, textDirection = TextDirection.Content),
+                    cursorBrush = SolidColor(ZunoDesignTokens.ChatAccent),
                     minLines = 1,
                     maxLines = 5
                 )
             }
-            val sendColor = when (chatActionMode) {
+            val sendColorTarget = when (chatActionMode) {
                 ComposerPrimaryActionMode.STOP -> MaterialTheme.colorScheme.error
                 ComposerPrimaryActionMode.SEND -> ZunoDesignTokens.CtaPrimaryContainer
                 ComposerPrimaryActionMode.JUMP_TO_BOTTOM ->
@@ -1399,7 +1396,7 @@ internal fun ChatComposer(
                 ComposerPrimaryActionMode.MIC -> MaterialTheme.colorScheme.surfaceContainerHighest
                 ComposerPrimaryActionMode.DISABLED -> MaterialTheme.colorScheme.surfaceContainerHighest
             }
-            val sendContentColor = when (chatActionMode) {
+            val sendContentColorTarget = when (chatActionMode) {
                 ComposerPrimaryActionMode.STOP -> Color.White
                 ComposerPrimaryActionMode.SEND -> ZunoDesignTokens.CtaPrimaryContent
                 ComposerPrimaryActionMode.JUMP_TO_BOTTOM -> MaterialTheme.colorScheme.primary
@@ -1407,6 +1404,8 @@ internal fun ChatComposer(
                 ComposerPrimaryActionMode.DISABLED ->
                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
             }
+            val sendColor by animateColorAsState(sendColorTarget, animationSpec = tween(ZunoMotionTokens.FastMs), label = "chatPrimaryActionContainer")
+            val sendContentColor by animateColorAsState(sendContentColorTarget, animationSpec = tween(ZunoMotionTokens.FastMs), label = "chatPrimaryActionContent")
             val sendBorder = when (chatActionMode) {
                 ComposerPrimaryActionMode.MIC ->
                     BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
@@ -1483,7 +1482,7 @@ private fun TokenBudgetPill(
     canVerify: Boolean,
     onVerify: () -> Unit
 ) {
-    val amberAccent = Color(0xFFFBBF24)
+    val amberAccent = ZunoDesignTokens.StatusWarning
     val accentColor = when {
         state.errorMessage != null -> MaterialTheme.colorScheme.error
         state.severity == TokenBudgetSeverity.CRITICAL -> MaterialTheme.colorScheme.error
@@ -1493,7 +1492,7 @@ private fun TokenBudgetPill(
     val containerColor = when {
         state.errorMessage != null || state.severity == TokenBudgetSeverity.CRITICAL ->
             MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-        state.severity == TokenBudgetSeverity.WARNING -> Color(0xFFF59E0B).copy(alpha = 0.14f)
+        state.severity == TokenBudgetSeverity.WARNING -> ZunoDesignTokens.StatusWarningContainer
         state.isVerified -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
@@ -1515,14 +1514,14 @@ private fun TokenBudgetPill(
     }
 
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = ZunoDesignTokens.PillShape,
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier.clip(RoundedCornerShape(50))
+        modifier = Modifier.clip(ZunoDesignTokens.PillShape)
             .clickable(enabled = canVerify && !state.isVerifying, onClick = onVerify)
     ) {
         Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            Modifier.defaultMinSize(minHeight = 32.dp).padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -1541,7 +1540,7 @@ private fun TokenBudgetPill(
             }
             Text(
                 text = "$prefix${formatCompactTokenCount(state.tokenCount)} / ${formatCompactTokenCount(state.ceilingTokens)} ${state.ceilingLabel}",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold).tabularNums(),
                 color = if (state.severity == TokenBudgetSeverity.NORMAL && state.errorMessage == null)
                     MaterialTheme.colorScheme.onSurface else accentColor,
                 maxLines = 1
@@ -1572,7 +1571,7 @@ private fun TokenBudgetPill(
 
 @Composable
 private fun YouTubeLinkChip(count: Int, enabled: Boolean, onToggle: () -> Unit) {
-    val youtubeAccent = Color(0xFFEF4444)
+    val youtubeAccent = ZunoDesignTokens.CtaDestructiveContainer
     val containerColor = if (enabled) youtubeAccent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh
     val borderColor = if (enabled) youtubeAccent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
     val iconTint = if (enabled) youtubeAccent else MaterialTheme.colorScheme.onSurfaceVariant
@@ -1584,18 +1583,18 @@ private fun YouTubeLinkChip(count: Int, enabled: Boolean, onToggle: () -> Unit) 
     }
 
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = ZunoDesignTokens.PillShape,
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onToggle)
+        modifier = Modifier.clip(ZunoDesignTokens.PillShape).clickable(onClick = onToggle)
     ) {
         Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            Modifier.defaultMinSize(minHeight = 32.dp).padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp), tint = iconTint)
-            Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = textColor, maxLines = 1)
+            Text(label, style = MaterialTheme.typography.labelSmall.tabularNums(), fontWeight = FontWeight.SemiBold, color = textColor, maxLines = 1)
             if (enabled) {
                 Icon(Icons.Rounded.Close, contentDescription = "Send YouTube link as plain text", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -1608,13 +1607,13 @@ private fun WebLinkSuggestionChip(count: Int, onEnableUrlContext: () -> Unit) {
     val label = if (count == 1) "Use URL Context" else "Use URL Context ($count)"
 
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = ZunoDesignTokens.PillShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-        modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onEnableUrlContext)
+        modifier = Modifier.clip(ZunoDesignTokens.PillShape).clickable(onClick = onEnableUrlContext)
     ) {
         Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            Modifier.defaultMinSize(minHeight = 32.dp).padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -1629,18 +1628,21 @@ private fun SharedContentPresetStrip(
     onApplyPreset: (SharedPromptPreset) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val sharedScrollState = rememberScrollState()
+    val sharedFades = resolveHorizontalEdgeFadeState(sharedScrollState.value, sharedScrollState.maxValue)
+    Box(Modifier.fillMaxWidth()) {
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth().horizontalScroll(sharedScrollState),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(50),
+            shape = ZunoDesignTokens.PillShape,
             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
         ) {
             Row(
-                Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                Modifier.defaultMinSize(minHeight = 32.dp).padding(horizontal = 9.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -1660,17 +1662,17 @@ private fun SharedContentPresetStrip(
         }
         SharedPromptPreset.entries.forEach { preset ->
             Surface(
-                shape = RoundedCornerShape(50),
+                shape = ZunoDesignTokens.PillShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(
                     1.dp,
                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
                 ),
-                modifier = Modifier.clip(RoundedCornerShape(50)).clickable { onApplyPreset(preset) }
+                modifier = Modifier.clip(ZunoDesignTokens.PillShape).clickable { onApplyPreset(preset) }
             ) {
                 Text(
                     preset.label,
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 32.dp).padding(horizontal = 11.dp, vertical = 5.dp),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -1679,13 +1681,11 @@ private fun SharedContentPresetStrip(
             }
         }
         Surface(
+            onClick = onDismiss,
+            modifier = Modifier.minimumInteractiveComponentSize().size(32.dp),
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-            ),
-            modifier = Modifier.size(26.dp).clip(CircleShape).clickable(onClick = onDismiss)
+            border = BorderStroke(1.dp, ZunoDesignTokens.ElevatedBorder)
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Icon(
@@ -1696,6 +1696,11 @@ private fun SharedContentPresetStrip(
                 )
             }
         }
+    }
+    if (sharedFades.showStart) Box(Modifier.align(Alignment.CenterStart).width(16.dp).fillMaxHeight()
+        .background(Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.background, Color.Transparent))))
+    if (sharedFades.showEnd) Box(Modifier.align(Alignment.CenterEnd).width(16.dp).fillMaxHeight()
+        .background(Brush.horizontalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background))))
     }
 }
 
@@ -1721,4 +1726,12 @@ private fun CompactContextPill(enabled: Boolean, onClick: () -> Unit) {
                 color = if (enabled) accent else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }
+}
+
+@Composable
+internal fun ZunoComposerBottomFade(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier.fillMaxWidth().height(18.dp)
+            .background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background)))
+    )
 }
