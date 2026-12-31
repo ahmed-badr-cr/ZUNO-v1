@@ -232,7 +232,7 @@ internal fun EscalateToAgentSheet(
                             overflow = TextOverflow.Ellipsis,
                             onTextLayout = { if (it.hasVisualOverflow) replyHasOverflow = true }
                         )
-                        if (replyHasOverflow || replyExpanded || replyBody.length > 160 || replyBody.contains('\\n')) {
+                        if (replyHasOverflow || replyExpanded || replyBody.length > 160 || replyBody.contains('\n')) {
                             val chevronRotation by animateFloatAsState(
                                 targetValue = if (replyExpanded) 180f else 0f,
                                 animationSpec = tween(180),
