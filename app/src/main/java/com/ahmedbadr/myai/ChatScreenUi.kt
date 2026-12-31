@@ -12,6 +12,7 @@ import com.ahmedbadr.myai.ui.theme.ZunoMotionTokens
 import com.ahmedbadr.myai.ui.components.ZunoTonalIconButton
 import com.ahmedbadr.myai.ui.components.ZunoIconButton
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.HorizontalDivider
@@ -77,6 +78,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
@@ -713,6 +715,11 @@ internal fun ZunoStatusBanner(
     }
 }
 
+internal data class HorizontalEdgeFadeState(val showStart: Boolean, val showEnd: Boolean)
+internal fun resolveHorizontalEdgeFadeState(scrollValue: Int, maxValue: Int): HorizontalEdgeFadeState =
+    if (maxValue <= 0) HorizontalEdgeFadeState(showStart = false, showEnd = false)
+    else HorizontalEdgeFadeState(showStart = scrollValue > 0, showEnd = scrollValue < maxValue)
+
 @Composable
 internal fun ChatComposer(
     isEditing: Boolean, onCancelEdit: () -> Unit,
@@ -776,8 +783,8 @@ internal fun ChatComposer(
         ) {
             Surface(
                 shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, ZunoDesignTokens.ElevatedBorder)
             ) {
                 Row(
                     modifier = Modifier.padding(3.dp),
@@ -786,36 +793,29 @@ internal fun ChatComposer(
                 ) {
                     listOf(WorkspaceWorld.CHAT, WorkspaceWorld.AGENT).forEach { world ->
                         val active = swarmUiState.world == world
-                        val accent = if (world == WorkspaceWorld.AGENT) MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.primary
+                        val accent = if (world == WorkspaceWorld.AGENT) ZunoDesignTokens.AgentAccent else ZunoDesignTokens.ChatAccent
+                        val segmentContainer by animateColorAsState(if (active) accent.copy(alpha = 0.20f) else Color.Transparent, tween(180), label = "worldSegmentContainer")
+                        val segmentBorder by animateColorAsState(if (active) accent.copy(alpha = 0.65f) else Color.Transparent, tween(180), label = "worldSegmentBorder")
+                        val inactiveContent = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (swarmUiState.canToggleWorld) 1f else 0.45f)
+                        val segmentContent by animateColorAsState(if (active) accent else inactiveContent, tween(180), label = "worldSegmentContent")
                         Surface(
                             modifier = Modifier.clip(ZunoDesignTokens.PillShape).clickable(
                                 enabled = swarmUiState.canToggleWorld && !active
-                            ) { swarmUiState.onSelectWorld(world) },
-                            shape = ZunoDesignTokens.PillShape,
-                            color = if (active) {
-                                if (world == WorkspaceWorld.AGENT) MaterialTheme.colorScheme.tertiaryContainer
-                                else ZunoDesignTokens.CtaPrimaryContainer
-                            } else Color.Transparent,
-                            border = if (active) BorderStroke(1.dp, accent.copy(alpha = 0.65f)) else null
+                            ) { swarmUiState.onSelectWorld(world) }.defaultMinSize(minHeight = 36.dp),
+                            shape = ZunoDesignTokens.PillShape, color = segmentContainer,
+                            border = BorderStroke(1.dp, segmentBorder)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                if (world == WorkspaceWorld.AGENT) {
-                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp), tint = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Text(
-                                    if (world == WorkspaceWorld.CHAT) "Chat" else "Agent",
+                                Icon(if (world == WorkspaceWorld.CHAT) Icons.Rounded.ChatBubbleOutline else Icons.Rounded.AutoAwesome,
+                                    contentDescription = null, modifier = Modifier.size(15.dp), tint = segmentContent)
+                                Text(if (world == WorkspaceWorld.CHAT) "Chat" else "Agent",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (active && world == WorkspaceWorld.CHAT) ZunoDesignTokens.CtaPrimaryContent
-                                        else if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                                            alpha = if (swarmUiState.canToggleWorld) 1f else 0.45f
-                                        )
-                                )
+                                    color = if (active) MaterialTheme.colorScheme.onBackground else segmentContent)
                             }
                         }
                     }
@@ -825,20 +825,24 @@ internal fun ChatComposer(
     }
     if (inAgentWorld && swarmUiState != null) {
         var deepMenuExpanded by remember { mutableStateOf(false) }
+        val recipeScrollState = rememberScrollState()
+        val recipeFades = resolveHorizontalEdgeFadeState(recipeScrollState.value, recipeScrollState.maxValue)
         Box(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            Row(Modifier.fillMaxWidth().horizontalScroll(recipeScrollState),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 @Composable
                 fun AgentChip(label: String, onClick: () -> Unit, selected: Boolean = false,
                     trailing: @Composable (() -> Unit)? = null) {
-                    Surface(Modifier.clip(ZunoDesignTokens.PillShape).clickable(onClick = onClick),
-                        shape = ZunoDesignTokens.PillShape,
-                        color = if (selected) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = if (selected) 0.75f else 0.35f))) {
+                    val chipContainer by animateColorAsState(if (selected) ZunoDesignTokens.AgentAccentContainer else MaterialTheme.colorScheme.surfaceContainer, tween(ZunoMotionTokens.FastMs), label = "agentChipContainer")
+                    val chipBorder by animateColorAsState(if (selected) ZunoDesignTokens.AgentAccent.copy(alpha = 0.72f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f), tween(ZunoMotionTokens.FastMs), label = "agentChipBorder")
+                    val chipContent by animateColorAsState(if (selected) ZunoDesignTokens.AgentAccent else MaterialTheme.colorScheme.onSurfaceVariant, tween(ZunoMotionTokens.FastMs), label = "agentChipContent")
+                    Surface(Modifier.clip(ZunoDesignTokens.PillShape).clickable(onClick = onClick).defaultMinSize(minHeight = 32.dp),
+                        shape = ZunoDesignTokens.PillShape, color = chipContainer,
+                        border = BorderStroke(1.dp, chipBorder)) {
                         Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
-                                color = if (selected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                                color = chipContent, maxLines = 1)
                             trailing?.invoke()
                         }
                     }
@@ -849,8 +853,9 @@ internal fun ChatComposer(
                         else deepMenuExpanded = true
                     }, swarmUiState.config.recipe == SwarmRecipe.DEEP_RESEARCH) {
                         if (swarmUiState.config.requirePlanApproval)
-                            Surface(Modifier.size(5.dp), shape = CircleShape, color = MaterialTheme.colorScheme.primary) {}
-                        Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Surface(Modifier.size(5.dp), shape = CircleShape, color = ZunoDesignTokens.AgentAccent) {}
+                        val deepChevronRotation by animateFloatAsState(if (deepMenuExpanded) 180f else 0f, tween(160), label = "deepRecipeChevron")
+                        Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(15.dp).rotate(deepChevronRotation), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     ZunoElevatedDropdownMenu(expanded = deepMenuExpanded, onDismissRequest = { deepMenuExpanded = false }) {
                         DropdownMenuItem(text = {
@@ -861,14 +866,14 @@ internal fun ChatComposer(
                             }
                         }, leadingIcon = {
                             Icon(if (swarmUiState.config.requirePlanApproval) Icons.Rounded.CheckCircle else Icons.Rounded.Visibility,
-                                null, tint = if (swarmUiState.config.requirePlanApproval) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                null, tint = if (swarmUiState.config.requirePlanApproval) ZunoDesignTokens.AgentAccent else MaterialTheme.colorScheme.onSurfaceVariant)
                         }, trailingIcon = {
                             val enabled = swarmUiState.config.requirePlanApproval
                             Surface(shape = ZunoDesignTokens.PillShape,
-                                color = if (enabled) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh) {
+                                color = if (enabled) ZunoDesignTokens.AgentAccentContainer else MaterialTheme.colorScheme.surfaceContainerHigh) {
                                 Text(if (enabled) "ON" else "OFF", Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                     style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
-                                    color = if (enabled) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    color = if (enabled) ZunoDesignTokens.AgentAccent else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }, onClick = { swarmUiState.onToggleRequirePlanApproval(); deepMenuExpanded = false })
                     }
@@ -882,7 +887,9 @@ internal fun ChatComposer(
                 }
             }
             Box(modifier = Modifier.matchParentSize()) {
-                Box(modifier = Modifier.align(Alignment.CenterEnd).width(16.dp).fillMaxHeight()
+                if (recipeFades.showStart) Box(modifier = Modifier.align(Alignment.CenterStart).width(16.dp).fillMaxHeight()
+                    .background(Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.background, Color.Transparent))))
+                if (recipeFades.showEnd) Box(modifier = Modifier.align(Alignment.CenterEnd).width(16.dp).fillMaxHeight()
                     .background(Brush.horizontalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background))))
             }
         }
@@ -900,7 +907,7 @@ internal fun ChatComposer(
                         CircularProgressIndicator(
                             modifier = Modifier.size(13.dp),
                             strokeWidth = 1.75.dp,
-                            color = MaterialTheme.colorScheme.tertiary
+                            color = ZunoDesignTokens.AgentAccent
                         )
                         Text("Extracting document text locally...", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -927,32 +934,32 @@ internal fun ChatComposer(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f))
+                        border = BorderStroke(1.dp, ZunoDesignTokens.AgentAccentBorder)
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                 Surface(shape = ZunoDesignTokens.PillShape,
-                                    color = MaterialTheme.colorScheme.tertiaryContainer) {
+                                    color = ZunoDesignTokens.AgentAccentContainer) {
                                     Text("Map-Reduce", modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.tertiary)
+                                        color = ZunoDesignTokens.AgentAccent)
                                 }
                                 swarmUiState.mapReducePlan?.let { plan ->
                                     val planSummary = "${plan.chunks.size} chunks · ~${plan.estimatedTotalCalls} calls · ${plan.plannedConcurrency}x" +
                                         if (plan.wasBudgetTruncated) " · capped" else ""
                                     Text(planSummary, modifier = Modifier.weight(1f),
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.tabularNums(),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                                         overflow = TextOverflow.Ellipsis)
                                 } ?: Spacer(Modifier.weight(1f))
                                 if (!swarmUiState.isSwarmRunning) {
                                     Text("Clear", modifier = Modifier.clip(RoundedCornerShape(6.dp))
                                         .clickable(onClick = swarmUiState.onClearAttachedDocuments)
-                                        .padding(horizontal = 3.dp, vertical = 2.dp),
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
                                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.tertiary)
+                                        color = ZunoDesignTokens.AgentAccent)
                                 }
                             }
                             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -966,16 +973,16 @@ internal fun ChatComposer(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                             Text(doc.kind.badge, style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
+                                                fontWeight = FontWeight.Bold, color = ZunoDesignTokens.AgentAccent)
                                             Text(doc.displayName, modifier = Modifier.widthIn(max = 140.dp),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis)
                                             val docEstimate = doc.pageCount?.let { "${it}p" }
                                                 ?: formatContextMeterTokens(doc.estimatedTokens)
-                                            Text(docEstimate, style = MaterialTheme.typography.labelSmall,
+                                            Text(docEstimate, style = MaterialTheme.typography.labelSmall.tabularNums(),
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                            IconButton(modifier = Modifier.size(22.dp),
+                                            IconButton(modifier = Modifier.minimumInteractiveComponentSize().size(30.dp),
                                                 enabled = !swarmUiState.isSwarmRunning,
                                                 onClick = { swarmUiState.onRemoveAttachedDocument(doc.id) }) {
                                                 Icon(Icons.Rounded.Close, contentDescription = "Remove ${doc.displayName}",
@@ -991,21 +998,24 @@ internal fun ChatComposer(
                 }
             }
         }
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
+        var agentInputFocused by remember { mutableStateOf(false) }
+        val agentComposerBorder by animateColorAsState(
+            targetValue = if (agentInputFocused) ZunoDesignTokens.AgentAccent else ZunoDesignTokens.AgentAccent.copy(alpha = 0.42f),
+            animationSpec = tween(160), label = "agentComposerBorder"
+        )
+        Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.75f))
-        ) {
+            border = BorderStroke(1.25.dp, agentComposerBorder)) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Bottom
             ) {
                 Surface(
                     modifier = Modifier.size(42.dp),
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+                    color = ZunoDesignTokens.AgentAccentContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, ZunoDesignTokens.AgentAccentBorder)
                 ) {
                     IconButton(
                         modifier = Modifier.fillMaxSize(),
@@ -1016,11 +1026,11 @@ internal fun ChatComposer(
                             Icons.Rounded.AutoFixHigh,
                             contentDescription = "Agent settings",
                             modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.tertiary
+                            tint = ZunoDesignTokens.AgentAccent
                         )
                     }
                 }
-                Box(Modifier.weight(1f).padding(horizontal = 5.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.weight(1f).defaultMinSize(minHeight = 42.dp).padding(horizontal = 5.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
                     val effectivePlaceholderRecipe = if (swarmUiState.attachedDocuments.isNotEmpty())
                         SwarmRecipe.MAP_REDUCE else swarmUiState.config.recipe
                     val placeholder = resolveAgentComposerPlaceholder(effectivePlaceholderRecipe, swarmUiState.selectedCustomSquadName)
@@ -1029,23 +1039,19 @@ internal fun ChatComposer(
                     BasicTextField(
                         value = draft,
                         onValueChange = onDraftChange,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { agentInputFocused = it.isFocused },
                         enabled = canEditText && !swarmUiState.isSwarmRunning,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.tertiary),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface, textDirection = TextDirection.Content),
+                        cursorBrush = SolidColor(ZunoDesignTokens.AgentAccent),
                         minLines = 1,
                         maxLines = 5
                     )
                 }
                 Surface(
-                    modifier = Modifier.size(38.dp),
+                    modifier = Modifier.minimumInteractiveComponentSize().size(40.dp),
                     shape = CircleShape,
-                    color = if (swarmUiState.attachedDocuments.isNotEmpty()) {
-                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
-                    } else Color.Transparent,
-                    border = if (swarmUiState.attachedDocuments.isNotEmpty()) {
-                        BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f))
-                    } else null
+                    color = if (swarmUiState.attachedDocuments.isNotEmpty()) ZunoDesignTokens.AgentAccentContainer.copy(alpha = 0.55f) else Color.Transparent,
+                    border = if (swarmUiState.attachedDocuments.isNotEmpty()) BorderStroke(1.dp, ZunoDesignTokens.AgentAccentBorder) else null
                 ) {
                     IconButton(
                         modifier = Modifier.fillMaxSize(),
@@ -1059,7 +1065,7 @@ internal fun ChatComposer(
                             contentDescription = "Attach documents for Agent Map-Reduce",
                             modifier = Modifier.size(20.dp),
                             tint = if (swarmUiState.attachedDocuments.isNotEmpty()) {
-                                MaterialTheme.colorScheme.tertiary
+                                ZunoDesignTokens.AgentAccent
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(
                                     alpha = if (!swarmUiState.isSwarmRunning && !swarmUiState.isExtractingDocument) 0.9f else 0.4f
@@ -1081,24 +1087,24 @@ internal fun ChatComposer(
                     hasDraftText = draft.isNotBlank(),
                     hasStagedAttachments = hasStagedAttachments || hasAgentDocs
                 )
-                val agentColor = when (agentActionMode) {
+                val agentColorTarget = when (agentActionMode) {
                     ComposerPrimaryActionMode.STOP -> MaterialTheme.colorScheme.error
-                    ComposerPrimaryActionMode.SEND -> MaterialTheme.colorScheme.tertiary
-                    ComposerPrimaryActionMode.JUMP_TO_BOTTOM ->
-                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.20f)
+                    ComposerPrimaryActionMode.SEND -> ZunoDesignTokens.AgentAccent
+                    ComposerPrimaryActionMode.JUMP_TO_BOTTOM -> ZunoDesignTokens.AgentAccentContainer
                     ComposerPrimaryActionMode.MIC -> MaterialTheme.colorScheme.surfaceContainerHighest
                     ComposerPrimaryActionMode.DISABLED -> MaterialTheme.colorScheme.surfaceContainerHighest
                 }
-                val agentContentColor = when (agentActionMode) {
+                val agentContentColorTarget = when (agentActionMode) {
                     ComposerPrimaryActionMode.STOP -> MaterialTheme.colorScheme.onError
-                    ComposerPrimaryActionMode.SEND -> MaterialTheme.colorScheme.onTertiary
-                    ComposerPrimaryActionMode.JUMP_TO_BOTTOM -> MaterialTheme.colorScheme.tertiary
+                    ComposerPrimaryActionMode.SEND -> Color.White
+                    ComposerPrimaryActionMode.JUMP_TO_BOTTOM -> ZunoDesignTokens.AgentAccent
                     ComposerPrimaryActionMode.MIC -> MaterialTheme.colorScheme.primary
-                    ComposerPrimaryActionMode.DISABLED ->
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    ComposerPrimaryActionMode.DISABLED -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                 }
+                val agentColor by animateColorAsState(agentColorTarget, tween(ZunoMotionTokens.FastMs), label = "agentPrimaryActionContainer")
+                val agentContentColor by animateColorAsState(agentContentColorTarget, tween(ZunoMotionTokens.FastMs), label = "agentPrimaryActionContent")
                 val agentBorder = if (agentActionMode == ComposerPrimaryActionMode.JUMP_TO_BOTTOM) {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f))
+                    BorderStroke(1.dp, ZunoDesignTokens.AgentAccentBorder)
                 } else null
                 val agentEnabled = agentActionMode != ComposerPrimaryActionMode.DISABLED
                 val agentClick = when (agentActionMode) {
