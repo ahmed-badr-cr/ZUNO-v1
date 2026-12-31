@@ -738,12 +738,13 @@ internal fun MessageBubble(
                 MessageActionIconButton(imageVector = Icons.Rounded.Refresh, description = "Regenerate response", enabled = canRegenerate, onClick = onRegenerate)
                 MessageActionIconButton(imageVector = if (isPlayingSpeech || isGeneratingSpeech) Icons.Rounded.Stop else Icons.Rounded.VolumeUp, description = if (isGeneratingSpeech) "Stop speech generation" else if (isPlayingSpeech) "Stop reading" else "Read aloud", enabled = canSpeak || isGeneratingSpeech || isPlayingSpeech, selected = isPlayingSpeech || isGeneratingSpeech, onClick = if (isPlayingSpeech || isGeneratingSpeech) onStopSpeech else onReadAloud)
                 Box(Modifier.padding(horizontal = 2.dp).width(1.dp).height(18.dp).background(ZunoDesignTokens.HairlineDivider))
-                if (hasSwarmTrace) Surface(onClick = onInspectSwarm, modifier = Modifier.minimumInteractiveComponentSize(), shape = ZunoDesignTokens.PillShape, color = ZunoDesignTokens.AgentAccentContainer, border = BorderStroke(1.dp, ZunoDesignTokens.AgentAccentBorder)) {
+                if (hasSwarmTrace) Surface(onClick = onInspectSwarm, modifier = Modifier.minimumInteractiveComponentSize(), enabled = true, shape = ZunoDesignTokens.PillShape, color = ZunoDesignTokens.AgentAccentContainer, border = BorderStroke(1.dp, ZunoDesignTokens.AgentAccentBorder)) {
                     Row(Modifier.defaultMinSize(minHeight = 34.dp).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Icon(Icons.Rounded.Analytics, contentDescription = null, modifier = Modifier.size(15.dp), tint = ZunoDesignTokens.AgentAccent)
                         Text("Inspect Swarm", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = ZunoDesignTokens.AgentAccent, maxLines = 1)
                     }
                 }
+                MessageActionIconButton(imageVector = Icons.Rounded.Share, description = "Share message", enabled = message.content.isNotBlank(), onClick = { onShare(message.content) })
                 MessageActionIconButton(imageVector = Icons.Rounded.CallSplit, description = "Branch from here", enabled = canFork, onClick = onFork)
                 MessageActionIconButton(imageVector = Icons.Rounded.AutoAwesome, description = "Escalate to Agent", enabled = canEscalateToAgent && message.content.isNotBlank(), onClick = onEscalateToAgent)
                 MessageActionIconButton(imageVector = Icons.Rounded.Description, description = "Export Markdown (.md)", enabled = message.content.isNotBlank(), onClick = onExportMarkdown)
@@ -869,7 +870,7 @@ private fun MessageActionIconButton(
     val bg by animateColorAsState(if (active) tint.copy(alpha = 0.14f) else Color.Transparent, tween(ZunoMotionTokens.FastMs), label = "msgActionContainer")
     val stroke by animateColorAsState(if (active) tint.copy(alpha = 0.30f) else Color.Transparent, tween(ZunoMotionTokens.FastMs), label = "msgActionBorder")
     TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip { Text(description) } }, state = rememberTooltipState()) {
-        Surface(onClick = onClick, modifier = Modifier.minimumInteractiveComponentSize().size(38.dp), shape = ZunoDesignTokens.PillShape, color = bg, border = BorderStroke(1.dp, stroke)) {
+        Surface(onClick = onClick, modifier = Modifier.minimumInteractiveComponentSize().size(38.dp), enabled = enabled, shape = ZunoDesignTokens.PillShape, color = bg, border = BorderStroke(1.dp, stroke)) {
             Box(contentAlignment = Alignment.Center) {
                 Crossfade(targetState = imageVector, animationSpec = tween(ZunoMotionTokens.FastMs), label = "msgActionIcon") { icon ->
                     Icon(imageVector = icon, contentDescription = description, modifier = Modifier.size(18.dp), tint = tint.copy(alpha = if (enabled) 1f else 0.32f))
