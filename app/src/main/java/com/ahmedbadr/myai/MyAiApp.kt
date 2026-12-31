@@ -3546,7 +3546,6 @@ fun MyAiApp(
                                 onClose = { inChatSearchOpen = false; inChatSearchQuery = ""; activeSearchMatchIndex = 0 }
                             )
                         }
-                        }
 
                         ZunoAnimatedBannerSlot(visible = backupStatus != null) {
                             backupStatus?.let { status ->
