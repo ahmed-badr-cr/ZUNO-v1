@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.ahmedbadr.myai.swarm.CustomSquad
+import com.ahmedbadr.myai.swarm.CustomSquadPattern
 import com.ahmedbadr.myai.swarm.SwarmRecipe
 import com.ahmedbadr.myai.ui.components.ZunoBottomSheetDefaults
 import com.ahmedbadr.myai.ui.components.ZunoBottomSheetHeader
@@ -80,17 +81,13 @@ internal fun formatFocusNoteCounter(length: Int, maxChars: Int = 600): String {
     return "$safeLength / $safeMax"
 }
 
-private data class HorizontalEdgeFadeState(val showStart: Boolean, val showEnd: Boolean)
-
-private fun resolveHorizontalEdgeFadeState(value: Int, maxValue: Int): HorizontalEdgeFadeState =
-    HorizontalEdgeFadeState(showStart = value > 0, showEnd = value < maxValue)
-
 @Composable
 private fun HorizontalPillRow(
     content: @Composable () -> Unit
 ) {
     val scrollState = rememberScrollState()
     val fadeState = resolveHorizontalEdgeFadeState(scrollState.value, scrollState.maxValue)
+    val fadeColor = ZunoBottomSheetDefaults.containerColor()
     Box(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(scrollState),
@@ -102,7 +99,7 @@ private fun HorizontalPillRow(
             Box(
                 Modifier.align(Alignment.CenterStart).size(width = 16.dp, height = 44.dp)
                     .drawWithContent {
-                        drawRect(Brush.horizontalGradient(listOf(ZunoBottomSheetDefaults.containerColor(), Color.Transparent)))
+                        drawRect(Brush.horizontalGradient(listOf(fadeColor, Color.Transparent)))
                     }
             )
         }
@@ -110,7 +107,7 @@ private fun HorizontalPillRow(
             Box(
                 Modifier.align(Alignment.CenterEnd).size(width = 16.dp, height = 44.dp)
                     .drawWithContent {
-                        drawRect(Brush.horizontalGradient(listOf(Color.Transparent, ZunoBottomSheetDefaults.containerColor())))
+                        drawRect(Brush.horizontalGradient(listOf(Color.Transparent, fadeColor)))
                     }
             )
         }
