@@ -6,7 +6,9 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,6 +66,39 @@ internal object ZunoDesignTokens {
     val DropdownBackdropScrim = Color.Black.copy(alpha = 0.48f)
     val HairlineDivider = Color.White.copy(alpha = 0.08f)
     val PillShape = RoundedCornerShape(50)
+
+    // Dual-world accents
+    val ChatAccent = Color(0xFF2F9BFF)
+    val ChatAccentContainer = ChatAccent.copy(alpha = 0.14f)
+    val ChatAccentBorder = ChatAccent.copy(alpha = 0.32f)
+    val AgentAccent = Color(0xFF8B6BFF)
+    val AgentAccentContainer = AgentAccent.copy(alpha = 0.14f)
+    val AgentAccentBorder = AgentAccent.copy(alpha = 0.32f)
+
+    // Semantic status colors
+    val StatusSuccess = Color(0xFF22C55E)
+    val StatusSuccessContainer = StatusSuccess.copy(alpha = 0.14f)
+    val StatusWarning = Color(0xFFF59E0B)
+    val StatusWarningContainer = StatusWarning.copy(alpha = 0.14f)
+    val StatusLive = Color(0xFFFF4D6D)
+    val StatusLiveContainer = StatusLive.copy(alpha = 0.14f)
+    val StatusMuted = Color(0xFF94A3B8)
+    val StatusMutedContainer = StatusMuted.copy(alpha = 0.14f)
+
+    // Refined borders and specular separation
+    val SubtleBorder = Color.White.copy(alpha = 0.08f)
+    val ElevatedBorder = Color.White.copy(alpha = 0.12f)
+    val SpecularTopBorder = Color.White.copy(alpha = 0.14f)
+    val ElevatedSurfaceSheen: Brush = Brush.verticalGradient(
+        listOf(Color.White.copy(alpha = 0.05f), Color.Transparent)
+    )
+}
+
+internal object ZunoMotionTokens {
+    const val FastMs = 140
+    const val StandardMs = 200
+    const val EmphasizedMs = 240
+    const val PressScale = 0.97f
 }
 
 private val ZunoShapes = Shapes(
@@ -76,15 +111,26 @@ private val ZunoShapes = Shapes(
 
 private val ZunoTypography = Typography().let { base ->
     base.copy(
-        headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+        headlineSmall = base.headlineSmall.copy(
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.25).sp
+        ),
+        titleLarge = base.titleLarge.copy(
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.2).sp
+        ),
         titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
         titleSmall = base.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-        bodyLarge = base.bodyLarge.copy(fontSize = 15.5.sp, lineHeight = 23.sp),
-        bodyMedium = base.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
-        labelMedium = base.labelMedium.copy(fontWeight = FontWeight.Medium),
-        labelSmall = base.labelSmall.copy(fontWeight = FontWeight.Medium)
+        bodyLarge = base.bodyLarge.copy(fontSize = 15.5.sp, lineHeight = 24.sp),
+        bodyMedium = base.bodyMedium.copy(fontSize = 14.sp, lineHeight = 21.sp),
+        bodySmall = base.bodySmall.copy(lineHeight = 18.sp, letterSpacing = 0.15.sp),
+        labelLarge = base.labelLarge.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.1.sp),
+        labelMedium = base.labelMedium.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.35.sp),
+        labelSmall = base.labelSmall.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.65.sp)
     )
 }
+
+internal fun TextStyle.tabularNums(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 @Composable
 fun MyAiTheme(content: @Composable () -> Unit) {
