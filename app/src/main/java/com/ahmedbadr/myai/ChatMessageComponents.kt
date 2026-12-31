@@ -3,6 +3,7 @@ package com.ahmedbadr.myai
 import androidx.compose.runtime.snapshotFlow
 import com.ahmedbadr.myai.ui.theme.ZunoMarkdownTokens
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.animation.animateContentSize
