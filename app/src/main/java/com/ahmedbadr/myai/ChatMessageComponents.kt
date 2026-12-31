@@ -514,6 +514,7 @@ internal fun MessageBubble(
     }    @Composable
     fun MessageBody(modifier: Modifier, includeAttachments: Boolean = true) {
         Column(modifier = modifier.animateContentSize(tween(180)), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (includeAttachments) MessageAttachments()
             if (!isUser && hasSwarmTrace) DisableSelection {
                 Surface(shape = ZunoDesignTokens.PillShape, color = ZunoDesignTokens.AgentAccentContainer, border = BorderStroke(1.dp, ZunoDesignTokens.AgentAccentBorder)) {
                     Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -522,7 +523,6 @@ internal fun MessageBubble(
                     }
                 }
             }
-            if (includeAttachments) MessageAttachments()
 
             if (isUser && escalationMetadata != null) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -674,7 +674,6 @@ internal fun MessageBubble(
             isUser && (message.content.isNotBlank() || (images.isEmpty() && documents.isEmpty())) -> BoxWithConstraints {
                 Surface(modifier = Modifier.widthIn(max = calculateResponsiveUserBubbleMaxWidthDp(maxWidth.value.toInt()).dp), color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp), border = when {
                     isActiveSearchMatch -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                    isSearchMatch -> BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
                     else -> BorderStroke(1.dp, ZunoDesignTokens.ElevatedBorder)
                 }) { MessageBody(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), includeAttachments = false) }
             }
@@ -724,14 +723,6 @@ internal fun MessageBubble(
                     description = "Edit message",
                     enabled = canEdit,
                     onClick = onEdit
-                )
-            }
-            if (!isUser) {
-                MessageActionIconButton(
-                    imageVector = Icons.Rounded.Refresh,
-                    description = "Regenerate response",
-                    enabled = canRegenerate,
-                    onClick = onRegenerate
                 )
             }
             if (!isUser) {
