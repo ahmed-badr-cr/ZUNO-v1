@@ -146,11 +146,12 @@ private fun MarkdownDisplayMath(formula: String, isClosed: Boolean, highlightQue
                     }
                 }
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val minFormulaWidth = maxWidth
                     val scrollState = rememberScrollState()
                     val fades = resolveHorizontalEdgeFadeState(scrollState.value, scrollState.maxValue)
                     Box(modifier = Modifier.fillMaxWidth().horizontalScroll(scrollState)) {
                         Box(
-                            modifier = Modifier.widthIn(min = maxWidth).padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier.widthIn(min = minFormulaWidth).padding(horizontal = 14.dp, vertical = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
