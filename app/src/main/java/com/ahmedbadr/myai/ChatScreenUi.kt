@@ -1,6 +1,19 @@
 package com.ahmedbadr.myai
 
 import androidx.compose.animation.AnimatedContent
+import com.ahmedbadr.myai.ui.theme.tabularNums
+import com.ahmedbadr.myai.ui.theme.ZunoMotionTokens
+import com.ahmedbadr.myai.ui.components.ZunoTonalIconButton
+import com.ahmedbadr.myai.ui.components.ZunoIconButton
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -151,6 +164,50 @@ internal fun formatAgentTopBarTelemetry(estimate: SwarmPreFlightEstimate): Strin
     return "~${estimate.estimatedCalls} calls · ${estimate.maxParallelLanes}x · ${estimate.readyKeysCount} keys"
 }
 
+internal fun calculateWelcomeHeroSizeDp(maxWidthDp: Int, maxHeightDp: Int, isLiveVoiceActive: Boolean): Int {
+    val heightTarget = (maxHeightDp * if (isLiveVoiceActive) 0.34f else 0.30f).toInt()
+    val widthTarget = (maxWidthDp * if (isLiveVoiceActive) 0.56f else 0.48f).toInt()
+    val minDp = if (isLiveVoiceActive) 148 else 136
+    val maxDp = if (isLiveVoiceActive) 256 else 244
+    return minOf(heightTarget, widthTarget).coerceIn(minDp, maxDp)
+}
+
+@Composable
+internal fun ZunoWorldAmbientBackdrop(isAgentWorld: Boolean, modifier: Modifier = Modifier) {
+    val accent by animateColorAsState(
+        targetValue = if (isAgentWorld) ZunoDesignTokens.AgentAccent else ZunoDesignTokens.ChatAccent,
+        animationSpec = tween(durationMillis = ZunoMotionTokens.StandardMs),
+        label = "worldAmbientBackdropColor"
+    )
+    Box(modifier.fillMaxSize().drawBehind {
+        val glowHeight = 156.dp.toPx().coerceAtMost(size.height)
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(accent.copy(alpha = 0.08f), accent.copy(alpha = 0.03f), Color.Transparent),
+                startY = 0f, endY = glowHeight
+            ),
+            size = androidx.compose.ui.geometry.Size(size.width, glowHeight)
+        )
+    })
+}
+
+@Composable
+internal fun ZunoTopBarBottomFade(modifier: Modifier = Modifier) {
+    HorizontalDivider(modifier = modifier.fillMaxWidth(), color = ZunoDesignTokens.HairlineDivider)
+}
+
+@Composable
+internal fun ZunoAnimatedSearchSlot(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(visible = visible, enter = expandVertically(tween(180)) + fadeIn(tween(180)),
+        exit = shrinkVertically(tween(150)) + fadeOut(tween(150))) { content() }
+}
+
+@Composable
+internal fun ZunoAnimatedBannerSlot(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(visible = visible, enter = expandVertically(tween(180)) + fadeIn(tween(180)),
+        exit = shrinkVertically(tween(150)) + fadeOut(tween(150))) { content() }
+}
+
 internal data class SwarmComposerUiState(
     internal val world: WorkspaceWorld = WorkspaceWorld.CHAT,
     internal val canToggleWorld: Boolean = true,
@@ -177,12 +234,20 @@ internal data class SwarmComposerUiState(
 )
 
 @Composable
+private fun PulsingStatusDot(color: Color) {
+    val transition = rememberInfiniteTransition(label = "topBarLiveStatusPulse")
+    val scale by transition.animateFloat(0.85f, 1.35f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "topBarLiveStatusScale")
+    val alpha by transition.animateFloat(0.45f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "topBarLiveStatusAlpha")
+    Surface(Modifier.size(6.dp).graphicsLayer { scaleX = scale; scaleY = scale; this.alpha = alpha }, shape = CircleShape, color = color) {}
+}
+
+@Composable
 internal fun ChatTopBar(
     selectedModelId: String,
     modelMenuExpanded: Boolean,
     onModelMenuExpandedChange: (Boolean) -> Unit = {},
     onSelectModel: (String) -> Unit,
-    accountStatus: String,
+    accountStatus: String = "",
     isStreaming: Boolean,
     hasAccount: Boolean,
     controlsEnabled: Boolean,
@@ -203,127 +268,87 @@ internal fun ChatTopBar(
 ) {
     var presetMenuExpanded by remember { mutableStateOf(false) }
     LaunchedEffect(isAgentWorld) {
-        if (!isAgentWorld && presetMenuExpanded) {
-            presetMenuExpanded = false
-            onPresetMenuExpandedChange(false)
-        }
+        if (!isAgentWorld && presetMenuExpanded) { presetMenuExpanded = false; onPresetMenuExpandedChange(false) }
     }
-    DisposableEffect(Unit) {
-        onDispose { onModelMenuExpandedChange(false); onPresetMenuExpandedChange(false) }
-    }
+    DisposableEffect(Unit) { onDispose { onModelMenuExpandedChange(false); onPresetMenuExpandedChange(false) } }
     val selectedModel = ModelCapabilityRegistry.find(selectedModelId)
     val isActivelyRunning = isStreaming || isSwarmRunning
+    val worldAccent = if (isAgentWorld) ZunoDesignTokens.AgentAccent else ZunoDesignTokens.ChatAccent
     val statusColor = when {
-        isActivelyRunning -> MaterialTheme.colorScheme.primary
+        isActivelyRunning -> ZunoDesignTokens.StatusLive
         showNoAccountWarning -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.secondary
+        else -> ZunoDesignTokens.StatusSuccess
     }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(
-            modifier = Modifier.size(40.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (controlsEnabled) 0.65f else 0.25f)
-            )
-        ) {
-            IconButton(enabled = controlsEnabled, onClick = onOpenDrawer) {
-                Icon(
-                    Icons.Rounded.Menu,
-                    contentDescription = "Open navigation drawer",
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (controlsEnabled) 1f else 0.4f)
-                )
-            }
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
+    val modelChevronRotation by animateFloatAsState(if (modelMenuExpanded) 180f else 0f, tween(160), label = "modelMenuChevronRotation")
+    val presetChevronRotation by animateFloatAsState(if (presetMenuExpanded) 180f else 0f, tween(160), label = "presetMenuChevronRotation")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        ZunoIconButton(onClick = onOpenDrawer, icon = Icons.Rounded.Menu, contentDescription = "Open navigation drawer",
+            enabled = controlsEnabled, containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            borderColor = ZunoDesignTokens.SubtleBorder, size = 40.dp, iconSize = 20.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    "ZUNO",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                if (isAgentWorld) {
-                    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.85f))) {
-                        Text("AGENT", modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer)
-                    }
+                Text("ZUNO", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
+                if (isAgentWorld) Surface(shape = ZunoDesignTokens.PillShape, color = ZunoDesignTokens.AgentAccentContainer,
+                    border = BorderStroke(1.dp, ZunoDesignTokens.AgentAccentBorder)) {
+                    Text("AGENT", Modifier.padding(horizontal = 7.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold, color = ZunoDesignTokens.AgentAccent)
                 }
-                Surface(modifier = Modifier.size(6.dp), shape = CircleShape, color = statusColor) {}
+                if (isActivelyRunning) PulsingStatusDot(statusColor)
+                else Surface(Modifier.size(6.dp), shape = CircleShape, color = statusColor) {}
                 when {
-                    isSwarmRunning -> Text("Running...", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
-                    isStreaming -> Text("Streaming...", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                    isSwarmRunning -> Text("Running...", style = MaterialTheme.typography.labelSmall, color = ZunoDesignTokens.StatusLive, maxLines = 1)
+                    isStreaming -> Text("Streaming...", style = MaterialTheme.typography.labelSmall, color = ZunoDesignTokens.StatusLive, maxLines = 1)
                     showNoAccountWarning -> Text("No API key", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, maxLines = 1)
                 }
             }
-            AnimatedContent(targetState = isAgentWorld,
-                transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
-                label = "topBarWorldSlot") { agentMode ->
+            AnimatedContent(targetState = isAgentWorld, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) }, label = "topBarWorldSlot") { agentMode ->
                 if (!agentMode) {
                     Box {
-                        Surface(modifier = Modifier.clickable(enabled = controlsEnabled) { onModelMenuExpandedChange(true) },
+                        Surface(Modifier.clip(ZunoDesignTokens.PillShape).clickable(enabled = controlsEnabled) { onModelMenuExpandedChange(true) },
                             shape = ZunoDesignTokens.PillShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))) {
-                            Row(Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                            border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)) {
+                            Row(Modifier.defaultMinSize(minHeight = 32.dp).padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(selectedModel?.displayName ?: selectedModelId, style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Choose chat model",
-                                    modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(Icons.Rounded.KeyboardArrowDown, "Choose chat model", Modifier.size(16.dp).rotate(modelChevronRotation),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        ZunoGroupedModelDropdownMenu(expanded = modelMenuExpanded,
-                            onDismissRequest = { onModelMenuExpandedChange(false) }, selectedModelId = selectedModelId,
-                            models = ModelCapabilityRegistry.chatModels.map { it.id to it.displayName }, onSelectModel = onSelectModel)
+                        ZunoGroupedModelDropdownMenu(expanded = modelMenuExpanded, onDismissRequest = { onModelMenuExpandedChange(false) },
+                            selectedModelId = selectedModelId, models = ModelCapabilityRegistry.chatModels.map { it.id to it.displayName }, onSelectModel = onSelectModel)
                     }
                 } else {
                     val presetVisuals = swarmPresetVisuals(swarmPreset)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Box {
-                            Surface(modifier = Modifier.clickable(enabled = controlsEnabled) {
-                                presetMenuExpanded = true
-                                onPresetMenuExpandedChange(true)
-                            }, shape = ZunoDesignTokens.PillShape,
-                                color = presetVisuals.accentColor.copy(alpha = 0.16f),
+                            Surface(Modifier.clip(ZunoDesignTokens.PillShape).clickable(enabled = controlsEnabled) {
+                                presetMenuExpanded = true; onPresetMenuExpandedChange(true)
+                            }, shape = ZunoDesignTokens.PillShape, color = presetVisuals.accentColor.copy(alpha = 0.16f),
                                 border = BorderStroke(1.dp, presetVisuals.accentColor.copy(alpha = 0.72f))) {
-                                Row(Modifier.padding(start = 9.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                                Row(Modifier.defaultMinSize(minHeight = 32.dp).padding(start = 9.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Icon(presetVisuals.icon, null, Modifier.size(14.dp), tint = presetVisuals.accentColor)
-                                    Text(presetVisuals.label.uppercase(), style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold, color = presetVisuals.accentColor, maxLines = 1)
-                                    Icon(Icons.Rounded.KeyboardArrowDown, "Choose agent power tier",
-                                        Modifier.size(16.dp), tint = presetVisuals.accentColor.copy(alpha = 0.9f))
+                                    Text(presetVisuals.label.uppercase(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+                                        color = presetVisuals.accentColor, maxLines = 1)
+                                    Icon(Icons.Rounded.KeyboardArrowDown, "Choose agent power tier", Modifier.size(16.dp).rotate(presetChevronRotation),
+                                        tint = presetVisuals.accentColor.copy(alpha = 0.9f))
                                 }
                             }
                             ZunoElevatedDropdownMenu(expanded = presetMenuExpanded,
                                 onDismissRequest = { presetMenuExpanded = false; onPresetMenuExpandedChange(false) },
                                 modifier = Modifier.widthIn(min = 248.dp, max = 300.dp)) {
                                 SWARM_PRESET_DISPLAY_ORDER.forEach { preset ->
-                                    val visuals = swarmPresetVisuals(preset)
-                                    val selected = preset == swarmPreset
+                                    val visuals = swarmPresetVisuals(preset); val selected = preset == swarmPreset
                                     DropdownMenuItem(text = {
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(visuals.label, style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
+                                            Text(visuals.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
                                                 color = if (selected) visuals.accentColor else MaterialTheme.colorScheme.onSurface)
                                             Text(visuals.autoPolicyCaption, style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                                         }
-                                    }, onClick = {
-                                        presetMenuExpanded = false
-                                        onPresetMenuExpandedChange(false)
-                                        onSelectSwarmPreset(preset)
-                                    }, leadingIcon = { Icon(visuals.icon, null, Modifier.size(18.dp), tint = visuals.accentColor) },
+                                    }, onClick = { presetMenuExpanded = false; onPresetMenuExpandedChange(false); onSelectSwarmPreset(preset) },
+                                        leadingIcon = { Icon(visuals.icon, null, Modifier.size(18.dp), tint = visuals.accentColor) },
                                         trailingIcon = if (selected) ({ Icon(Icons.Rounded.Check, null) }) else null)
                                 }
                             }
@@ -331,7 +356,7 @@ internal fun ChatTopBar(
                         swarmPreFlightEstimate?.let { estimate ->
                             val isZeroKeys = estimate.readyKeysCount <= 0
                             val telemetryText = "· " + formatAgentTopBarTelemetry(estimate)
-                            Text(telemetryText, style = MaterialTheme.typography.labelSmall,
+                            Text(telemetryText, style = MaterialTheme.typography.labelSmall.tabularNums(),
                                 fontWeight = if (isZeroKeys) FontWeight.SemiBold else FontWeight.Medium,
                                 color = if (isZeroKeys) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -341,105 +366,53 @@ internal fun ChatTopBar(
             }
         }
         if (showInChatSearchAction) {
-            Surface(
-                modifier = Modifier.size(40.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(
-                    1.dp,
-                    if (inChatSearchActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (controlsEnabled) 0.65f else 0.25f)
-                )
-            ) {
-                IconButton(enabled = controlsEnabled, onClick = onToggleInChatSearch) {
-                    Icon(
-                        Icons.Rounded.Search,
-                        contentDescription = "Search in chat",
-                        tint = (if (inChatSearchActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                            .copy(alpha = if (controlsEnabled) 1f else 0.4f)
-                    )
-                }
-            }
+            if (inChatSearchActive) ZunoTonalIconButton(onClick = onToggleInChatSearch, icon = Icons.Rounded.Search,
+                contentDescription = "Search in chat", enabled = controlsEnabled, accentColor = worldAccent, size = 40.dp, iconSize = 20.dp)
+            else ZunoIconButton(onClick = onToggleInChatSearch, icon = Icons.Rounded.Search, contentDescription = "Search in chat",
+                enabled = controlsEnabled, containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                borderColor = ZunoDesignTokens.SubtleBorder, size = 40.dp, iconSize = 20.dp)
         }
-        if (showNewChatAction) {
-            Surface(
-                modifier = Modifier.size(40.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (controlsEnabled) 0.65f else 0.25f)
-                )
-            ) {
-                IconButton(enabled = controlsEnabled, onClick = onNewChat) {
-                    Icon(
-                        Icons.Rounded.Add,
-                        contentDescription = "New chat",
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = if (controlsEnabled) 1f else 0.4f)
-                    )
-                }
-            }
-        }
-        Surface(Modifier.size(40.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (controlsEnabled) 0.65f else 0.25f))) {
-            IconButton(enabled = controlsEnabled, onClick = onOpenSettings) {
-                Icon(Icons.Rounded.Settings, contentDescription = "Open settings",
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (controlsEnabled) 1f else 0.4f))
-            }
-        }
+        if (showNewChatAction) ZunoTonalIconButton(onClick = onNewChat, icon = Icons.Rounded.Add, contentDescription = "New chat",
+            enabled = controlsEnabled, accentColor = worldAccent, size = 40.dp, iconSize = 20.dp)
+        ZunoIconButton(onClick = onOpenSettings, icon = Icons.Rounded.Settings, contentDescription = "Open settings",
+            enabled = controlsEnabled, containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            borderColor = ZunoDesignTokens.SubtleBorder, size = 40.dp, iconSize = 20.dp)
     }
 }
 
 @Composable
-internal fun InChatSearchBar(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    matchCount: Int,
-    activeMatchIndex: Int,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onClose: () -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+internal fun InChatSearchBar(query: String, onQueryChange: (String) -> Unit, matchCount: Int, activeMatchIndex: Int,
+    onPrevious: () -> Unit, onNext: () -> Unit, onClose: () -> Unit) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, ZunoDesignTokens.ElevatedBorder)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(Icons.Rounded.Search, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Box(Modifier.weight(1f).padding(horizontal = 4.dp), contentAlignment = Alignment.CenterStart) {
-                if (query.isEmpty()) {
-                    Text("Find in this chat...", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                if (query.isEmpty()) Text("Find in this chat...", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                BasicTextField(value = query, onValueChange = onQueryChange, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface, textDirection = TextDirection.Content),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary)
-                )
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary))
             }
-            if (query.isNotBlank()) {
-                Text(
-                    text = if (matchCount == 0) "0/0" else "${activeMatchIndex + 1}/$matchCount",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (matchCount == 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            if (query.isNotEmpty()) IconButton(Modifier.minimumInteractiveComponentSize().size(32.dp), onClick = { onQueryChange("") }) {
+                Surface(Modifier.size(18.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Close, "Clear search query", Modifier.size(12.dp)) }
+                }
             }
-            IconButton(modifier = Modifier.size(32.dp), enabled = matchCount > 0, onClick = onPrevious) {
-                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous match", modifier = Modifier.size(20.dp))
+            if (query.isNotBlank()) Surface(shape = ZunoDesignTokens.PillShape,
+                color = if (matchCount == 0) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceContainerHighest) {
+                Text(if (matchCount == 0) "0/0" else "${activeMatchIndex + 1}/$matchCount",
+                    Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall.tabularNums(),
+                    color = if (matchCount == 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            IconButton(modifier = Modifier.size(32.dp), enabled = matchCount > 0, onClick = onNext) {
-                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next match", modifier = Modifier.size(20.dp))
+            IconButton(Modifier.minimumInteractiveComponentSize().size(36.dp), enabled = matchCount > 0, onClick = onPrevious) {
+                Icon(Icons.Rounded.KeyboardArrowUp, "Previous match", Modifier.size(20.dp))
             }
-            IconButton(modifier = Modifier.size(32.dp), onClick = onClose) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close search", modifier = Modifier.size(18.dp))
+            IconButton(Modifier.minimumInteractiveComponentSize().size(36.dp), enabled = matchCount > 0, onClick = onNext) {
+                Icon(Icons.Rounded.KeyboardArrowDown, "Next match", Modifier.size(20.dp))
+            }
+            IconButton(Modifier.minimumInteractiveComponentSize().size(36.dp), onClick = onClose) {
+                Icon(Icons.Rounded.Close, "Close search", Modifier.size(18.dp))
             }
         }
     }
