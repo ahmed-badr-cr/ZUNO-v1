@@ -122,6 +122,29 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.graphics.graphicsLayer
+import com.ahmedbadr.myai.ui.theme.ZunoDesignTokens
+import com.ahmedbadr.myai.ui.theme.ZunoMotionTokens
+import com.ahmedbadr.myai.ui.theme.tabularNums
+
+internal fun calculateResponsiveUserBubbleMaxWidthDp(availableWidthDp: Int): Int {
+    if (availableWidthDp <= 0) return 280
+    val minBound = minOf(280, availableWidthDp)
+    return (availableWidthDp * 0.82f).toInt().coerceIn(minBound, 450)
+}
+
+internal fun calculateResponsiveSourceChipMaxWidthDp(availableWidthDp: Int): Int {
+    if (availableWidthDp <= 0) return 170
+    return (availableWidthDp * 0.40f).toInt().coerceIn(170, 230)
+}
+
+internal fun resolveEffectiveCompactExpanded(
+    userExpanded: Boolean,
+    isActiveSearchMatch: Boolean
+): Boolean = userExpanded || isActiveSearchMatch
 
 internal fun shouldOfferCompactUserToggle(content: String, maxLines: Int = 8, longCharThreshold: Int = 360): Boolean {
     return if (content.isBlank()) false
@@ -132,6 +155,34 @@ private sealed class ThumbnailState {
     data object Loading : ThumbnailState()
     data class Ready(val bitmap: android.graphics.Bitmap) : ThumbnailState()
     data object Failed : ThumbnailState()
+}
+
+@Composable
+private fun LoadingThumbnailPlaceholder() {
+    val transition = rememberInfiniteTransition(label = "thumbnailLoadingPulse")
+    val pulseAlpha by transition.animateFloat(
+        initialValue = 0.22f,
+        targetValue = 0.55f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 950),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "thumbnailLoadingAlpha"
+    )
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .graphicsLayer { alpha = pulseAlpha },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            Icons.Rounded.Image,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+        )
+    }
 }
 
 @Composable
@@ -181,18 +232,14 @@ internal fun ImageAttachmentThumbnail(
             .clip(thumbnailShape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .border(
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                BorderStroke(1.dp, ZunoDesignTokens.ElevatedBorder),
                 thumbnailShape
             )
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center
     ) {
         when (val current = state) {
-            ThumbnailState.Loading -> Icon(
-                Icons.Rounded.Image,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-            )
+            ThumbnailState.Loading -> LoadingThumbnailPlaceholder()
             is ThumbnailState.Ready -> Image(
                 bitmap = current.bitmap.asImageBitmap(),
                 contentDescription = image.displayName,
@@ -233,44 +280,95 @@ private fun GroundingSourcesSection(grounding: GeminiGroundingMetadata, onOpenUr
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            grounding.sources.forEach { source ->
-                Surface(
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { onOpenUrl(source.uri) },
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-                ) {
+        DisableSelection {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val chipMaxWidth = calculateResponsiveSourceChipMaxWidthDp(maxWidth.value.toInt()).dp
+                val sourcesScrollState = rememberScrollState()
+                val sourceFades = resolveHorizontalEdgeFadeState(
+                    sourcesScrollState.value,
+                    sourcesScrollState.maxValue
+                )
+                Box(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        Modifier.horizontalScroll(sourcesScrollState),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            if (source.kind == GroundingSourceKind.URL_CONTEXT) Icons.Rounded.Link else Icons.Rounded.Public,
-                            contentDescription = null,
-                            modifier = Modifier.size(13.dp),
-                            tint = MaterialTheme.colorScheme.primary
+                        grounding.sources.forEach { source ->
+                            Surface(
+                                modifier = Modifier
+                                    .clip(ZunoDesignTokens.PillShape)
+                                    .clickable(onClick = { onOpenUrl(source.uri) })
+                                    .defaultMinSize(minHeight = 32.dp),
+                                shape = ZunoDesignTokens.PillShape,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, ZunoDesignTokens.ElevatedBorder)
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        if (source.kind == GroundingSourceKind.URL_CONTEXT) Icons.Rounded.Link else Icons.Rounded.Public,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp),
+                                        tint = ZunoDesignTokens.ChatAccent
+                                    )
+                                    Text(
+                                        source.title,
+                                        modifier = Modifier.widthIn(max = chipMaxWidth),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Icon(
+                                        Icons.Rounded.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(12.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (sourceFades.showStart) {
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterStart)
+                                .width(16.dp)
+                                .fillMaxHeight()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.background,
+                                            MaterialTheme.colorScheme.background.copy(alpha = 0f)
+                                        )
+                                    )
+                                )
                         )
-                        Text(
-                            source.title,
-                            modifier = Modifier.widthIn(max = 170.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurface
+                    }
+                    if (sourceFades.showEnd) {
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterEnd)
+                                .width(16.dp)
+                                .fillMaxHeight()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.background.copy(alpha = 0f),
+                                            MaterialTheme.colorScheme.background
+                                        )
+                                    )
+                                )
                         )
-                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
     }
 }
-
 @Composable
 internal fun MessageBubble(
     message: MessageEntity,
@@ -336,70 +434,77 @@ internal fun MessageBubble(
 
     @Composable
     fun MessageAttachments() {
-        if (images.isNotEmpty()) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+        BoxWithConstraints {
+            val maxUserBubbleWidth = calculateResponsiveUserBubbleMaxWidthDp(maxWidth.value.toInt()).dp
+            Column(
+                modifier = Modifier.widthIn(max = if (isUser) maxUserBubbleWidth else maxWidth),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                images.forEach { image ->
-                    ImageAttachmentThumbnail(
-                        image = image,
-                        store = imageStore,
-                        onClick = { previewImage = image }
-                    )
-                }
-            }
-        }
-        if (documents.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                documents.forEach { doc ->
-                    Surface(
-                        modifier = if (documentStore != null) {
-                            Modifier.clip(RoundedCornerShape(12.dp)).clickable { previewDocument = doc }
-                        } else Modifier,
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                        )
+                if (images.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        images.forEach { image ->
+                            ImageAttachmentThumbnail(
+                                image = image,
+                                store = imageStore,
+                                onClick = { previewImage = image }
+                            )
+                        }
+                    }
+                }
+                if (documents.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        documents.forEach { doc ->
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
+                                modifier = if (documentStore != null) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(onClick = { previewDocument = doc })
+                                } else Modifier,
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, ZunoDesignTokens.ElevatedBorder)
                             ) {
-                                Text(
-                                    doc.category.badgeLabel,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 36.dp)
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Text(
+                                            doc.category.badgeLabel,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                    Text(
+                                        doc.displayName,
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        formatBytes(doc.sizeBytes),
+                                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
-                            Text(
-                                doc.displayName,
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                formatBytes(doc.sizeBytes),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                 }
             }
         }
-    }
-
-    @Composable
+    }    @Composable
     fun MessageBody(modifier: Modifier, includeAttachments: Boolean = true) {
         Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (includeAttachments) MessageAttachments()
