@@ -161,7 +161,6 @@ class ChatCodeHighlighterTest {
             it.type == CodeTokenType.COMMENT && display.substring(it.start, it.end).startsWith("#")
         })
     }
-}
 
     @Test
     fun highlightsKotlinNativeAndSqlUnionValuesKeywords() {
