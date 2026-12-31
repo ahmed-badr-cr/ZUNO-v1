@@ -1,6 +1,13 @@
 package com.ahmedbadr.myai
 
 import androidx.compose.runtime.snapshotFlow
+import com.ahmedbadr.myai.ui.theme.ZunoMarkdownTokens
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.Crossfade
 
 import androidx.compose.runtime.rememberUpdatedState
 
@@ -506,7 +513,15 @@ internal fun MessageBubble(
         }
     }    @Composable
     fun MessageBody(modifier: Modifier, includeAttachments: Boolean = true) {
-        Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = modifier.animateContentSize(tween(180)), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!isUser && hasSwarmTrace) DisableSelection {
+                Surface(shape = ZunoDesignTokens.PillShape, color = ZunoDesignTokens.AgentAccentContainer, border = BorderStroke(1.dp, ZunoDesignTokens.AgentAccentBorder)) {
+                    Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(12.dp), tint = ZunoDesignTokens.AgentAccent)
+                        Text("Agent Swarm", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = ZunoDesignTokens.AgentAccent)
+                    }
+                }
+            }
             if (includeAttachments) MessageAttachments()
 
             if (isUser && escalationMetadata != null) {
@@ -547,9 +562,24 @@ internal fun MessageBubble(
                         )
                     }
                 } else {
-                    var isExpanded by rememberSaveable(message.id) { mutableStateOf(false) }
+                    var expanded by rememberSaveable(message.id) { mutableStateOf(false) }
+                    val isExpanded = resolveEffectiveCompactExpanded(expanded, isActiveSearchMatch)
                     var hasVisualOverflow by remember(message.id, message.content) { mutableStateOf(false) }
                     val canToggle = hasVisualOverflow || shouldOfferCompactUserToggle(message.content)
+                    val compactPreview = remember(message.content, highlightQuery) {
+                        buildAnnotatedString {
+                            append(message.content)
+                            if (highlightQuery.isNotBlank()) {
+                                var from = 0
+                                while (from < message.content.length) {
+                                    val start = message.content.indexOf(highlightQuery, from, ignoreCase = true)
+                                    if (start < 0) break
+                                    addStyle(SpanStyle(background = ZunoMarkdownTokens.SearchHighlightContainer), start, start + highlightQuery.length)
+                                    from = start + highlightQuery.length.coerceAtLeast(1)
+                                }
+                            }
+                        }
+                    }
                     val isRtl = remember(message.content) { isRtlDominantText(message.content) }
                     if (!isExpanded) {
                         SelectionContainer {
@@ -558,7 +588,7 @@ internal fun MessageBubble(
                             ) {
                                 Box {
                                     Text(
-                                        text = message.content,
+                                        text = compactPreview,
                                         maxLines = 8,
                                         overflow = TextOverflow.Ellipsis,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -600,26 +630,22 @@ internal fun MessageBubble(
                     }
                     if (canToggle) {
                         DisableSelection {
-                            Row(
-                                modifier = Modifier.clip(RoundedCornerShape(50))
-                                    .clickable { isExpanded = !isExpanded }
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Surface(onClick = { expanded = !expanded }, modifier = Modifier.minimumInteractiveComponentSize(), shape = ZunoDesignTokens.PillShape, color = ZunoDesignTokens.ChatAccentContainer, border = BorderStroke(1.dp, ZunoDesignTokens.ChatAccentBorder)) {
+                                Row(modifier = Modifier.defaultMinSize(minHeight = 30.dp).padding(horizontal = 11.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     imageVector = if (isExpanded) Icons.Rounded.KeyboardArrowUp
                                         else Icons.Rounded.KeyboardArrowDown,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = ZunoDesignTokens.ChatAccent
                                 )
                                 Text(
                                     text = if (isExpanded) "Collapse" else "Show all",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = ZunoDesignTokens.ChatAccent
                                 )
+                                }
                             }
                         }
                     }
@@ -640,36 +666,17 @@ internal fun MessageBubble(
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         if (isUser && (images.isNotEmpty() || documents.isNotEmpty())) {
-            Column(
-                modifier = Modifier.widthIn(max = 310.dp).padding(
-                    bottom = if (message.content.isNotBlank()) 4.dp else 0.dp
-                ),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                MessageAttachments()
+            BoxWithConstraints {
+                Column(modifier = Modifier.widthIn(max = calculateResponsiveUserBubbleMaxWidthDp(maxWidth.value.toInt()).dp).padding(bottom = if (message.content.isNotBlank()) 4.dp else 0.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) { MessageAttachments() }
             }
         }
         when {
-            isUser && (message.content.isNotBlank() || (images.isEmpty() && documents.isEmpty())) -> Surface(
-                modifier = Modifier.widthIn(max = 310.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(
-                    topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp
-                ),
-                border = when {
+            isUser && (message.content.isNotBlank() || (images.isEmpty() && documents.isEmpty())) -> BoxWithConstraints {
+                Surface(modifier = Modifier.widthIn(max = calculateResponsiveUserBubbleMaxWidthDp(maxWidth.value.toInt()).dp), color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp), border = when {
                     isActiveSearchMatch -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                    isSearchMatch -> BorderStroke(
-                        1.25.dp,
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                    )
-                    else -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
-                }
-            ) {
-                MessageBody(
-                    Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    includeAttachments = false
-                )
+                    isSearchMatch -> BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                    else -> BorderStroke(1.dp, ZunoDesignTokens.ElevatedBorder)
+                }) { MessageBody(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), includeAttachments = false) }
             }
             !isUser && (isActiveSearchMatch || isSearchMatch) -> Surface(
                 modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth(),
@@ -695,6 +702,7 @@ internal fun MessageBubble(
             }
         }
 
+        DisableSelection {
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -704,7 +712,7 @@ internal fun MessageBubble(
                 imageVector = if (copiedMessage) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                 description = if (copiedMessage) "Copied" else "Copy message",
                 enabled = message.content.isNotBlank(),
-                tintOverride = if (copiedMessage) Color(0xFF34D399) else null,
+                tintOverride = if (copiedMessage) ZunoDesignTokens.StatusSuccess else null,
                 onClick = {
                     onCopy(message.content)
                     copiedMessage = true
@@ -726,54 +734,24 @@ internal fun MessageBubble(
                     onClick = onRegenerate
                 )
             }
-            MessageActionIconButton(
-                imageVector = Icons.Rounded.Share,
-                description = "Share message",
-                enabled = message.content.isNotBlank(),
-                onClick = { onShare(message.content) }
-            )
-            MessageActionIconButton(
-                imageVector = Icons.Rounded.CallSplit,
-                description = "Branch from here",
-                enabled = canFork,
-                onClick = onFork
-            )
-            if (!isUser && hasSwarmTrace) {
-                MessageActionIconButton(
-                    imageVector = Icons.Rounded.Analytics,
-                    description = "Inspect Swarm",
-                    enabled = true,
-                    onClick = onInspectSwarm
-                )
-            }
             if (!isUser) {
-                MessageActionIconButton(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    description = "Escalate to Agent",
-                    enabled = canEscalateToAgent && message.content.isNotBlank(),
-                    onClick = onEscalateToAgent
-                )
-                MessageActionIconButton(
-                    imageVector = Icons.Rounded.Description,
-                    description = "Export Markdown (.md)",
-                    enabled = message.content.isNotBlank(),
-                    onClick = onExportMarkdown
-                )
+                MessageActionIconButton(imageVector = Icons.Rounded.Refresh, description = "Regenerate response", enabled = canRegenerate, onClick = onRegenerate)
+                MessageActionIconButton(imageVector = if (isPlayingSpeech || isGeneratingSpeech) Icons.Rounded.Stop else Icons.Rounded.VolumeUp, description = if (isGeneratingSpeech) "Stop speech generation" else if (isPlayingSpeech) "Stop reading" else "Read aloud", enabled = canSpeak || isGeneratingSpeech || isPlayingSpeech, selected = isPlayingSpeech || isGeneratingSpeech, onClick = if (isPlayingSpeech || isGeneratingSpeech) onStopSpeech else onReadAloud)
+                Box(Modifier.padding(horizontal = 2.dp).width(1.dp).height(18.dp).background(ZunoDesignTokens.HairlineDivider))
+                if (hasSwarmTrace) Surface(onClick = onInspectSwarm, modifier = Modifier.minimumInteractiveComponentSize(), shape = ZunoDesignTokens.PillShape, color = ZunoDesignTokens.AgentAccentContainer, border = BorderStroke(1.dp, ZunoDesignTokens.AgentAccentBorder)) {
+                    Row(Modifier.defaultMinSize(minHeight = 34.dp).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Icon(Icons.Rounded.Analytics, contentDescription = null, modifier = Modifier.size(15.dp), tint = ZunoDesignTokens.AgentAccent)
+                        Text("Inspect Swarm", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = ZunoDesignTokens.AgentAccent, maxLines = 1)
+                    }
+                }
+                MessageActionIconButton(imageVector = Icons.Rounded.CallSplit, description = "Branch from here", enabled = canFork, onClick = onFork)
+                MessageActionIconButton(imageVector = Icons.Rounded.AutoAwesome, description = "Escalate to Agent", enabled = canEscalateToAgent && message.content.isNotBlank(), onClick = onEscalateToAgent)
+                MessageActionIconButton(imageVector = Icons.Rounded.Description, description = "Export Markdown (.md)", enabled = message.content.isNotBlank(), onClick = onExportMarkdown)
+            } else {
+                MessageActionIconButton(imageVector = Icons.Rounded.Share, description = "Share message", enabled = message.content.isNotBlank(), onClick = { onShare(message.content) })
+                MessageActionIconButton(imageVector = Icons.Rounded.CallSplit, description = "Branch from here", enabled = canFork, onClick = onFork)
             }
-            if (!isUser) {
-                MessageActionIconButton(
-                    imageVector = if (isPlayingSpeech || isGeneratingSpeech) Icons.Rounded.Stop
-                        else Icons.Rounded.VolumeUp,
-                    description = when {
-                        isGeneratingSpeech -> "Stop speech generation"
-                        isPlayingSpeech -> "Stop reading"
-                        else -> "Read aloud"
-                    },
-                    enabled = canSpeak || isGeneratingSpeech || isPlayingSpeech,
-                    selected = isPlayingSpeech || isGeneratingSpeech,
-                    onClick = if (isPlayingSpeech || isGeneratingSpeech) onStopSpeech else onReadAloud
-                )
-            }
+        }
         }
     }
 
@@ -836,54 +814,43 @@ internal fun StreamingBubble(
         horizontalAlignment = Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (isStreaming) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(12.dp),
-                    strokeWidth = 1.8.dp,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            Text(
-                text = when {
-                    isStreaming -> "Gemini is responding..."
-                    isSaved -> "Partial response saved"
-                    else -> "Partial response (not saved)"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = if (isStreaming) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        if (renderedText.isNotEmpty()) {
-            MarkdownMessage(renderedText, onOpenUrl = onOpenUrl)
-            if (isStreaming) {
-                val pulseTransition = rememberInfiniteTransition(label = "streaming-pulse")
-                val pulseAlpha by pulseTransition.animateFloat(
-                    initialValue = 0.28f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 650),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "streaming-pulse-alpha"
-                )
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = if (isRtlDominantText(renderedText)) Alignment.CenterEnd else Alignment.CenterStart
-                ) {
-                    Box(
-                        modifier = Modifier.size(8.dp).clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = pulseAlpha))
-                    )
+        DisableSelection {
+            val statusColor = if (isStreaming) ZunoDesignTokens.StatusLive else if (isSaved) ZunoDesignTokens.StatusMuted else ZunoDesignTokens.StatusWarning
+            val statusBg = if (isStreaming) ZunoDesignTokens.StatusLiveContainer else if (isSaved) ZunoDesignTokens.StatusMutedContainer else ZunoDesignTokens.StatusWarningContainer
+            val statusBorder = if (isStreaming) ZunoDesignTokens.StatusLive.copy(alpha = 0.35f) else if (isSaved) ZunoDesignTokens.SubtleBorder else ZunoDesignTokens.StatusWarning.copy(alpha = 0.40f)
+            Surface(shape = ZunoDesignTokens.PillShape, color = statusBg, border = BorderStroke(1.dp, statusBorder)) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (isStreaming) StreamingLiveDot(ZunoDesignTokens.StatusLive)
+                    Text(if (isStreaming) "Gemini is responding..." else if (isSaved) "Partial response saved" else "Partial response (not saved)", style = MaterialTheme.typography.labelSmall, color = statusColor)
                 }
             }
+        }
+        if (renderedText.isNotEmpty()) {
+            SelectionContainer { MarkdownMessage(renderedText, onOpenUrl = onOpenUrl) }
+            if (isStreaming) StreamingCursorPulse(MaterialTheme.colorScheme.primary, isRtlDominantText(renderedText))
         }
         if (grounding != null && grounding.sources.isNotEmpty()) {
             DisableSelection {
                 GroundingSourcesSection(grounding, onOpenUrl)
             }
         }
+    }
+}
+
+@Composable
+private fun StreamingLiveDot(color: Color) {
+    val t = rememberInfiniteTransition(label = "streamingLiveDot")
+    val a by t.animateFloat(0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "streamingLiveDotAlpha")
+    Box(Modifier.size(6.dp).clip(CircleShape).background(color.copy(alpha = a)))
+}
+
+@Composable
+private fun StreamingCursorPulse(color: Color, isRtl: Boolean) {
+    val t = rememberInfiniteTransition(label = "streamingCursorPulse")
+    val a by t.animateFloat(0.30f, 1f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "streamingCursorAlpha")
+    val scale by t.animateFloat(0.9f, 1.15f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "streamingCursorScale")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (isRtl) Arrangement.End else Arrangement.Start) {
+        Box(Modifier.width(10.dp).height(4.dp).clip(ZunoDesignTokens.PillShape).background(color.copy(alpha = a)).graphicsLayer(scaleX = scale, scaleY = scale))
     }
 }
 
@@ -897,23 +864,17 @@ private fun MessageActionIconButton(
     tintOverride: Color? = null,
     onClick: () -> Unit
 ) {
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-        tooltip = { PlainTooltip { Text(description) } },
-        state = rememberTooltipState()
-    ) {
-        IconButton(
-            modifier = Modifier.size(34.dp),
-            onClick = onClick,
-            enabled = enabled
-        ) {
-            Icon(
-                imageVector = imageVector,
-                contentDescription = description,
-                modifier = Modifier.size(17.dp),
-                tint = tintOverride ?: if (selected) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 0.78f else 0.32f)
-            )
+    val tint = tintOverride ?: if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val active = selected || tintOverride != null
+    val bg by animateColorAsState(if (active) tint.copy(alpha = 0.14f) else Color.Transparent, tween(ZunoMotionTokens.FastMs), label = "msgActionContainer")
+    val stroke by animateColorAsState(if (active) tint.copy(alpha = 0.30f) else Color.Transparent, tween(ZunoMotionTokens.FastMs), label = "msgActionBorder")
+    TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip { Text(description) } }, state = rememberTooltipState()) {
+        Surface(onClick = onClick, modifier = Modifier.minimumInteractiveComponentSize().size(38.dp), shape = ZunoDesignTokens.PillShape, color = bg, border = BorderStroke(1.dp, stroke)) {
+            Box(contentAlignment = Alignment.Center) {
+                Crossfade(targetState = imageVector, animationSpec = tween(ZunoMotionTokens.FastMs), label = "msgActionIcon") { icon ->
+                    Icon(imageVector = icon, contentDescription = description, modifier = Modifier.size(18.dp), tint = tint.copy(alpha = if (enabled) 1f else 0.32f))
+                }
+            }
         }
     }
 }
