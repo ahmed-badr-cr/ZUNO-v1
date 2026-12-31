@@ -44,11 +44,11 @@ class ZunoStage4DrawerTest {
 
     @Test
     fun resolveConversationRecencyBucket_classifiesUtcCalendarDaysAndInvalidTimestamps() {
-        assertEquals(ConversationRecencyBucket.TODAY, bucketAtDaysAgo(0))
-        assertEquals(ConversationRecencyBucket.YESTERDAY, bucketAtDaysAgo(1))
-        assertEquals(ConversationRecencyBucket.PREVIOUS_7_DAYS, bucketAtDaysAgo(3))
-        assertEquals(ConversationRecencyBucket.PREVIOUS_7_DAYS, bucketAtDaysAgo(7))
-        assertEquals(ConversationRecencyBucket.OLDER, bucketAtDaysAgo(8))
+        assertEquals(ConversationRecencyBucket.TODAY, resolveConversationRecencyBucket(timestampAtDaysAgo(0), nowMillis, utc))
+        assertEquals(ConversationRecencyBucket.YESTERDAY, resolveConversationRecencyBucket(timestampAtDaysAgo(1), nowMillis, utc))
+        assertEquals(ConversationRecencyBucket.PREVIOUS_7_DAYS, resolveConversationRecencyBucket(timestampAtDaysAgo(3), nowMillis, utc))
+        assertEquals(ConversationRecencyBucket.PREVIOUS_7_DAYS, resolveConversationRecencyBucket(timestampAtDaysAgo(7), nowMillis, utc))
+        assertEquals(ConversationRecencyBucket.OLDER, resolveConversationRecencyBucket(timestampAtDaysAgo(8), nowMillis, utc))
         assertEquals(
             ConversationRecencyBucket.OLDER,
             resolveConversationRecencyBucket(0L, nowMillis, utc)
@@ -62,13 +62,13 @@ class ZunoStage4DrawerTest {
     @Test
     fun groupConversationsByRecency_ordersBucketsOmitsEmptyGroupsAndPreservesWithinGroupOrder() {
         val input = listOf(
-            conversation("older-first", bucketAtDaysAgo(8)),
-            conversation("today-first", bucketAtDaysAgo(0)),
-            conversation("three-days", bucketAtDaysAgo(3)),
-            conversation("yesterday", bucketAtDaysAgo(1)),
-            conversation("seven-days", bucketAtDaysAgo(7)),
+            conversation("older-first", timestampAtDaysAgo(8)),
+            conversation("today-first", timestampAtDaysAgo(0)),
+            conversation("three-days", timestampAtDaysAgo(3)),
+            conversation("yesterday", timestampAtDaysAgo(1)),
+            conversation("seven-days", timestampAtDaysAgo(7)),
             conversation("invalid-older", 0L),
-            conversation("today-second", bucketAtDaysAgo(0))
+            conversation("today-second", timestampAtDaysAgo(0))
         )
 
         val groups = groupConversationsByRecency(input, nowMillis, utc)
@@ -97,7 +97,7 @@ class ZunoStage4DrawerTest {
         )
 
         val onlyToday = groupConversationsByRecency(
-            listOf(conversation("single-today", bucketAtDaysAgo(0))),
+            listOf(conversation("single-today", timestampAtDaysAgo(0))),
             nowMillis,
             utc
         )
@@ -151,7 +151,7 @@ class ZunoStage4DrawerTest {
         assertTrue(arabic.spanStyles.all { it.item.background == highlight })
     }
 
-    private fun bucketAtDaysAgo(daysAgo: Int): Long {
+    private fun timestampAtDaysAgo(daysAgo: Int): Long {
         val calendar = Calendar.getInstance(utc).apply {
             timeInMillis = nowMillis
             add(Calendar.DAY_OF_YEAR, -daysAgo)
