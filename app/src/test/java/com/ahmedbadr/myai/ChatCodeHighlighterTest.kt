@@ -162,3 +162,18 @@ class ChatCodeHighlighterTest {
         })
     }
 }
+
+    @Test
+    fun highlightsKotlinNativeAndSqlUnionValuesKeywords() {
+        val kotlin = "external native fun compute(): Int"
+        assertTrue(has(kotlin, "kotlin", "native", CodeTokenType.KEYWORD))
+
+        val sql = "SELECT id FROM a UNION SELECT id FROM b; INSERT INTO c VALUES (1)"
+        assertTrue(has(sql, "sql", "UNION", CodeTokenType.KEYWORD))
+        assertTrue(has(sql, "sql", "VALUES", CodeTokenType.KEYWORD))
+
+        val lowercaseSql = "select id from a union select id from b; insert into c values (1)"
+        assertTrue(has(lowercaseSql, "sql", "union", CodeTokenType.KEYWORD))
+        assertTrue(has(lowercaseSql, "sql", "values", CodeTokenType.KEYWORD))
+    }
+}
