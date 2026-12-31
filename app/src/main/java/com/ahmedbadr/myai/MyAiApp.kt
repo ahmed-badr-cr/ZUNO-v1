@@ -3460,6 +3460,7 @@ fun MyAiApp(
                     }
                 }
  else {
+                    ZunoWorldAmbientBackdrop(isAgentWorld = workspaceWorld == WorkspaceWorld.AGENT)
                     Column(
                         modifier = Modifier.fillMaxSize()
                             .padding(innerPadding)
@@ -3532,8 +3533,9 @@ fun MyAiApp(
                                 }
                             }
                         )
+                        ZunoTopBarBottomFade()
 
-                        if (inChatSearchOpen) {
+                        ZunoAnimatedSearchSlot(visible = inChatSearchOpen) {
                             InChatSearchBar(
                                 query = inChatSearchQuery,
                                 onQueryChange = { inChatSearchQuery = it; activeSearchMatchIndex = 0 },
@@ -3544,14 +3546,17 @@ fun MyAiApp(
                                 onClose = { inChatSearchOpen = false; inChatSearchQuery = ""; activeSearchMatchIndex = 0 }
                             )
                         }
+                        }
 
-                        backupStatus?.let { status ->
-                            val isSuccess = status.contains("successfully", ignoreCase = true)
-                            ZunoStatusBanner(
-                                message = status,
-                                tone = if (isSuccess) ZunoBannerTone.SUCCESS else ZunoBannerTone.ERROR,
-                                onDismiss = { backupStatus = null }
-                            )
+                        ZunoAnimatedBannerSlot(visible = backupStatus != null) {
+                            backupStatus?.let { status ->
+                                val isSuccess = status.contains("successfully", ignoreCase = true)
+                                ZunoStatusBanner(
+                                    message = status,
+                                    tone = if (isSuccess) ZunoBannerTone.SUCCESS else ZunoBannerTone.ERROR,
+                                    onDismiss = { backupStatus = null }
+                                )
+                            }
                         }
 
                         if (accountHydration.shouldShowNoAccountPrompt) {
@@ -3903,6 +3908,7 @@ fun MyAiApp(
                                     }
                                 }
                             }
+                            if (!showWelcome) { ZunoComposerBottomFade(modifier = Modifier.align(Alignment.BottomCenter)) }
                         }
                         LaunchedEffect(
                             showStreaming,
@@ -3940,7 +3946,9 @@ fun MyAiApp(
                             }
                         }
 
-                        ttsError?.let { ZunoStatusBanner(message = it, tone = ZunoBannerTone.ERROR, onDismiss = { ttsError = null }) }
+                        ZunoAnimatedBannerSlot(visible = ttsError != null) {
+                            ttsError?.let { ZunoStatusBanner(message = it, tone = ZunoBannerTone.ERROR, onDismiss = { ttsError = null }) }
+                        }
                         if (!isSending && retryContext != null && (generationErrorText != null || errorText != null)) {
                             RetryAndPartialActionsRow(
                                 showSavePartial = streamingText.isNotBlank() && !partialSaved,
@@ -3961,6 +3969,7 @@ fun MyAiApp(
                             )
                         }
 
+                        ZunoAnimatedBannerSlot(visible = generationErrorText != null) {
                         generationErrorText?.let { msg ->
                             val bannerActionLabel = when (generationErrorAction) {
                                 ErrorRecoveryAction.OPEN_SETTINGS -> "Open Settings"
@@ -3981,6 +3990,8 @@ fun MyAiApp(
                                 onDismiss = { generationOwner.clearError() }
                             )
                         }
+                        }
+                        ZunoAnimatedBannerSlot(visible = errorText != null) {
                         errorText?.let { msg ->
                             val suggestsSettings = msg.contains("Settings", ignoreCase = true)
                             ZunoStatusBanner(
@@ -3991,6 +4002,7 @@ fun MyAiApp(
                                 onAction = if (suggestsSettings) { { showSettings = true } } else null,
                                 onDismiss = { errorText = null }
                             )
+                        }
                         }
 
                         if (workspaceWorld == WorkspaceWorld.CHAT) {
