@@ -289,6 +289,7 @@ internal fun SwarmLiveRadarCard(
 
             AnimatedVisibility(visible = state.phase == SwarmExecutionPhase.AWAITING_PLAN_APPROVAL) {
                 val validCount = pendingPlanDrafts.count { it.title.isNotBlank() || it.prompt.isNotBlank() }
+                val maxAngles = state.pendingPlanMaxAngles.coerceIn(1, 6)
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -302,7 +303,23 @@ internal fun SwarmLiveRadarCard(
                                 Text("Review Plan · 0 keys locked", modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp), style = MaterialTheme.typography.labelSmall, color = ZunoDesignTokens.StatusWarning, maxLines = 1)
                             }
                         }
-                        Text("Planner finished. Edit, remove, or add angles before launching workers.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Planner finished. Edit, remove, or add up to $maxAngles angle${if (maxAngles == 1) "" else "s"} within the active call budget.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (validCount > maxAngles) {
+                            Text("Call budget fits $maxAngles angle${if (maxAngles == 1) "" else "s"}; extra angles will be skipped at runtime.", style = MaterialTheme.typography.labelSmall, color = ZunoDesignTokens.StatusWarning)
+                        }
+                        if (state.pendingPlanUsedFallback) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = ZunoDesignTokens.StatusWarningContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, ZunoDesignTokens.StatusWarning.copy(alpha = 0.4f))
+                            ) {
+                                Row(modifier = Modifier.fillMaxWidth().padding(9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = ZunoDesignTokens.StatusWarning)
+                                    Text("AI planner did not complete — showing fallback angles to review or edit.", style = MaterialTheme.typography.labelSmall, color = ZunoDesignTokens.StatusWarning)
+                                }
+                            }
+                        }
                         pendingPlanDrafts.forEachIndexed { index, angle ->
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
@@ -345,10 +362,10 @@ internal fun SwarmLiveRadarCard(
                             }
                         }
                         ZunoSecondaryButton(
-                            text = "+ Add angle",
+                            text = if (pendingPlanDrafts.size < maxAngles) "+ Add angle (${pendingPlanDrafts.size}/$maxAngles)" else "Call budget limit reached ($maxAngles/$maxAngles)",
                             onClick = onAddPlanAngle,
                             modifier = Modifier.fillMaxWidth(),
-                            enabled = pendingPlanDrafts.size < 6,
+                            enabled = pendingPlanDrafts.size < maxAngles,
                             icon = Icons.Rounded.Add
                         )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -434,7 +451,7 @@ private fun SwarmLiveLaneCard(
                     }
                 }
                 if (state.isRunning &&
-                    lane.role in setOf(SwarmAgentRole.WEB_SEARCHER, SwarmAgentRole.VERIFIER, SwarmAgentRole.CRITIC, SwarmAgentRole.MAPPER, SwarmAgentRole.REDUCER) &&
+                    lane.role in setOf(SwarmAgentRole.WEB_SEARCHER, SwarmAgentRole.VERIFIER, SwarmAgentRole.CRITIC, SwarmAgentRole.CONTESTANT, SwarmAgentRole.SPECIALIST, SwarmAgentRole.MAPPER, SwarmAgentRole.REDUCER) &&
                     lane.status in setOf(SwarmLaneStatus.RUNNING, SwarmLaneStatus.QUEUED)
                 ) {
                     Surface(
