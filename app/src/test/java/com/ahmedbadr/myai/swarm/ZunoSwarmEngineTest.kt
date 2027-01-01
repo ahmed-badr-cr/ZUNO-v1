@@ -346,12 +346,13 @@ class ZunoSwarmEngineTest {
         accounts: List<ApiAccountEntity> = accounts(3),
         config: SwarmConfig = SwarmConfig(workerModelOverrideId = workerId, judgeModelOverrideId = judgeId),
         chatSystemInstruction: String = "",
-        chatSafetySettings: List<ModelSafetySetting> = emptyList<ModelSafetySetting>()
+        chatSafetySettings: List<ModelSafetySetting> = emptyList<ModelSafetySetting>(),
+        recentChatTurns: List<Pair<String, String>> = emptyList()
     ) = SwarmRunRequest(
         runId = "run-1", conversationId = "conv", query = "Explain deterministic distributed scheduling",
         config = config.copy(recipe = recipe), accounts = accounts, preferredAccountId = null,
         activeChatModelId = workerId, chatSystemInstruction = chatSystemInstruction,
-        chatSafetySettings = chatSafetySettings,
+        chatSafetySettings = chatSafetySettings, recentChatTurns = recentChatTurns,
         availableModels = listOf(
             ModelCapabilityRegistry.require(workerId).toSwarmModelDescriptor(),
             ModelCapabilityRegistry.require(judgeId).toSwarmModelDescriptor(),
@@ -460,6 +461,150 @@ class ZunoSwarmEngineTest {
         assertWebToolsDisabled(gateway)
     }
 
+
+    @Test
+    fun plannerFailureExposesCappedFallbackPlanUntilApprovalThenResetsBanner() = runBlocking {
+        val gateway = FakeSwarmGateway().apply {
+            behavior = { call ->
+                if (call.prompt.contains("Create exactly")) throw IllegalStateException("planner unavailable")
+                null
+            }
+        }
+        val engine = engine(gateway)
+        val run = async(Dispatchers.Default) {
+            engine.execute(request(
+                accounts = accounts(4),
+                config = SwarmConfig(
+                    recipe = SwarmRecipe.DEEP_RESEARCH,
+                    workerModelOverrideId = workerId,
+                    judgeModelOverrideId = judgeId,
+                    requirePlanApproval = true,
+                    maxCallsPerRun = 6
+                )
+            ))
+        }
+        val paused = withTimeout(5_000L) {
+            engine.state.first { it.phase == SwarmExecutionPhase.AWAITING_PLAN_APPROVAL }
+        }
+        assertEquals(4, paused.pendingPlanMaxAngles)
+        assertTrue(paused.pendingPlanUsedFallback)
+        assertTrue(engine.approvePendingPlan(paused.pendingPlanAngles))
+        val outcome = withTimeout(10_000L) { run.await() }
+        assertEquals(SwarmExecutionPhase.COMPLETED, engine.state.value.phase)
+        assertFalse(engine.state.value.pendingPlanUsedFallback)
+        assertEquals(SwarmRecipe.DEEP_RESEARCH, outcome.trace.recipe)
+    }
+
+    @Test
+    fun acceptedIoRetryCountsBothAttemptsAndBlankWorkerOutputFailsLane() = runBlocking {
+        val retryGateway = FakeSwarmGateway().apply {
+            acceptedThenThrowPrompt = "Angle: Architecture"
+        }
+        val retryEngine = engine(retryGateway)
+        withTimeout(10_000L) {
+            retryEngine.execute(request(accounts = accounts(4)))
+        }
+        assertEquals(2, retryGateway.calls.count { it.prompt.contains("Angle: Architecture") })
+        assertEquals(
+            retryGateway.calls.count { it.modelId == workerId },
+            retryGateway.requestRecords.count { it.second == workerId }
+        )
+
+        val blankGateway = FakeSwarmGateway().apply {
+            behavior = { call ->
+                if (call.prompt.contains("Angle: Architecture")) GeminiGenerateDetailedResult("")
+                else null
+            }
+        }
+        val blankEngine = engine(blankGateway)
+        blankEngine.execute(request(accounts = accounts(4)))
+        val blankLane = blankEngine.state.value.lanes.single {
+            it.role == SwarmAgentRole.WEB_SEARCHER && it.title == "Architecture"
+        }
+        assertEquals(SwarmLaneStatus.FAILED, blankLane.status)
+        assertTrue(blankLane.outputText.isBlank())
+    }
+
+    @Test
+    fun queuedLaneCanBeSkippedAndCompletedLaneCannotBeOverwritten() = runBlocking {
+        val gateway = FakeSwarmGateway()
+        val firstStarted = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        gateway.behavior = { call ->
+            if (call.prompt.contains("Identify subtle edge cases")) {
+                firstStarted.complete(Unit)
+                releaseFirst.await()
+            }
+            null
+        }
+        val engine = engine(gateway)
+        val run = async(Dispatchers.Default) {
+            engine.execute(request(
+                recipe = SwarmRecipe.WAR_ROOM,
+                accounts = accounts(4),
+                config = SwarmConfig(
+                    recipe = SwarmRecipe.WAR_ROOM,
+                    workerModelOverrideId = workerId,
+                    judgeModelOverrideId = judgeId,
+                    manualConcurrencyCap = 1
+                )
+            ))
+        }
+        withTimeout(5_000L) { firstStarted.await() }
+        val running = engine.state.value.lanes.first { it.status == SwarmLaneStatus.RUNNING }
+        val queued = engine.state.value.lanes.first { it.status == SwarmLaneStatus.QUEUED }
+        assertTrue(engine.skipLane(queued.laneId))
+        assertEquals(SwarmLaneStatus.SKIPPED, engine.state.value.lanes.single { it.laneId == queued.laneId }.status)
+        releaseFirst.complete(Unit)
+        withTimeout(10_000L) { run.await() }
+        val completed = engine.state.value.lanes.single { it.laneId == running.laneId }
+        assertEquals(SwarmLaneStatus.COMPLETED, completed.status)
+        assertTrue(completed.outputText.isNotBlank())
+        assertFalse(engine.skipLane(running.laneId))
+        assertEquals(SwarmLaneStatus.COMPLETED, engine.state.value.lanes.single { it.laneId == running.laneId }.status)
+    }
+
+    @Test
+    fun judgeContextIsGatedAndFailedLaneNotesAreNotDuplicatedWhenVerificationIsDisabled() = runBlocking {
+        val contextGateway = FakeSwarmGateway().apply {
+            behavior = { call ->
+                if (call.prompt.contains("Angle: Architecture")) throw IllegalStateException("Architecture worker failed")
+                null
+            }
+        }
+        val contextEngine = engine(contextGateway)
+        val outcome = contextEngine.execute(request(
+            accounts = accounts(4),
+            config = SwarmConfig(
+                recipe = SwarmRecipe.DEEP_RESEARCH,
+                workerModelOverrideId = workerId,
+                judgeModelOverrideId = judgeId,
+                deepResearchVerificationEnabled = false,
+                includeRecentChatContext = true
+            ),
+            recentChatTurns = listOf("user" to "Remember Redis quorum rules")
+        ))
+        assertTrue(outcome.skippedFollowUpWave)
+        assertFalse(outcome.trace.lanes.any { it.role == SwarmAgentRole.GAP_DETECTOR || it.role == SwarmAgentRole.VERIFIER })
+        val judgePrompt = contextGateway.streamCalls.single().prompt
+        assertTrue(judgePrompt.contains("CONTEXT:"))
+        assertTrue(judgePrompt.contains("Remember Redis quorum rules"))
+        assertEquals(1, Regex("Architecture worker failed").findAll(judgePrompt).count())
+
+        val gatedGateway = FakeSwarmGateway()
+        engine(gatedGateway).execute(request(
+            accounts = accounts(4),
+            config = SwarmConfig(
+                recipe = SwarmRecipe.DEEP_RESEARCH,
+                workerModelOverrideId = workerId,
+                judgeModelOverrideId = judgeId,
+                includeRecentChatContext = false
+            ),
+            recentChatTurns = listOf("user" to "Secret prior turn")
+        ))
+        assertFalse(gatedGateway.streamCalls.single().prompt.contains("Secret prior turn"))
+    }
+
 }
 
 private class SwarmEngineTestPoolStore : PoolKeyValueStore {
@@ -489,6 +634,8 @@ private class FakeSwarmGateway : SwarmRuntimeGateway {
     var judgeUsage: List<Int> = emptyList<Int>()
     var searchGrounding: List<GeminiGroundingMetadata> = emptyList<GeminiGroundingMetadata>()
     @Volatile var behavior: suspend (SwarmGatewayCall) -> GeminiGenerateDetailedResult? = { null }
+    @Volatile var acceptedThenThrowPrompt: String? = null
+    private val acceptedThenThrowCount = java.util.concurrent.atomic.AtomicInteger()
     private val callIndex = java.util.concurrent.atomic.AtomicInteger()
 
     override suspend fun readApiKey(accountId: String): ByteArray {
@@ -513,6 +660,12 @@ private class FakeSwarmGateway : SwarmRuntimeGateway {
         val accountId = "account-" + apiKey.first().toInt()
         val call = SwarmGatewayCall(modelId, accountId, featureFlags, responseMimeType, settings, prompt)
         calls += call
+        if (acceptedThenThrowPrompt?.let(prompt::contains) == true &&
+            acceptedThenThrowCount.getAndIncrement() == 0
+        ) {
+            onRequestAccepted?.invoke()
+            throw IOException("Accepted attempt lost connection")
+        }
         val override = behavior(call)
         if (override != null) {
             onRequestAccepted?.invoke()
