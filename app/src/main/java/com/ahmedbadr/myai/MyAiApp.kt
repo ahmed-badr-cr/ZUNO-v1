@@ -155,6 +155,10 @@ import com.ahmedbadr.myai.swarm.CustomSquadEditorSheet
 import com.ahmedbadr.myai.swarm.CustomSquadStore
 import com.ahmedbadr.myai.swarm.CustomSquadsSheet
 import com.ahmedbadr.myai.swarm.SwarmBlackBoxStore
+import com.ahmedbadr.myai.swarm.SwarmPendingRetryStore
+import com.ahmedbadr.myai.swarm.SwarmRegenerateChoiceDialog
+import com.ahmedbadr.myai.swarm.SwarmRetryRoutingPolicy
+import com.ahmedbadr.myai.swarm.SwarmStopReason
 import com.ahmedbadr.myai.swarm.SwarmExtractedDocument
 import com.ahmedbadr.myai.swarm.AgentDocumentIntake
 import com.ahmedbadr.myai.swarm.MAX_AGENT_DOCUMENTS
@@ -272,6 +276,7 @@ fun MyAiApp(
                     memorySuggestionGenerator = memorySuggestionGenerator,
                     apiPool = smartApiPool,
                     swarmBlackBoxStore = swarmBlackBoxStore,
+                    swarmPendingRetryStore = SwarmPendingRetryStore(context),
                     contextCheckpointStore = contextCheckpointStore
                 ) as T
             }
@@ -1930,6 +1935,7 @@ fun MyAiApp(
         customSquads = loaded.third
     }
     LaunchedEffect(selectedConversationId) {
+        generationOwner.refreshPersistedSwarmRetry(selectedConversationId)
         val traces = selectedConversationId?.let { convId ->
             withContext(Dispatchers.IO) {
                 runCatching { swarmBlackBoxStore.loadTracesForConversation(convId) }
@@ -1944,6 +1950,13 @@ fun MyAiApp(
         val trace = generationOwner.lastPersistedSwarmTrace.value
         if (trace != null && trace.conversationId == selectedConversationId && trace.messageId != null) {
             conversationSwarmTraces = conversationSwarmTraces + (trace.messageId to trace)
+        }
+    }
+    LaunchedEffect(generationOwner.planCancelDraftRestore.value, selectedConversationId) {
+        val pendingRestore = generationOwner.planCancelDraftRestore.value
+        if (pendingRestore != null && pendingRestore.conversationId == selectedConversationId) {
+            if (draft.isBlank()) draft = pendingRestore.text
+            generationOwner.consumePlanCancelDraftRestore()
         }
     }
     LaunchedEffect(generationOwner.pendingReturnToChatAfterSwarm.value) {
