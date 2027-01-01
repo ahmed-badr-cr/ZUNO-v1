@@ -57,7 +57,7 @@ internal fun computeAdaptiveConcurrency(
     return minOf(effectiveKeys, taskCount, effectiveCap).coerceAtLeast(1)
 }
 
-internal fun computeAutoAngleCount(readyKeyCount: Int, preset: SwarmPreset, maxCallsPerRun: Int): Int {
+internal fun computeAutoAngleCount(readyKeyCount: Int, preset: SwarmPreset, maxCallsPerRun: Int, overrideCount: Int? = null): Int {
     val base = when {
         readyKeyCount <= 1 -> if (preset == SwarmPreset.TURBO) 2 else 3
         readyKeyCount in 2..3 -> if (preset == SwarmPreset.GOD_MODE) 4 else 3
@@ -73,21 +73,26 @@ internal fun computeAutoAngleCount(readyKeyCount: Int, preset: SwarmPreset, maxC
         }
     }
     val upper = (maxCallsPerRun - 2).coerceAtLeast(2).coerceAtMost(6)
-    return base.coerceIn(2, upper)
+    return overrideCount?.coerceIn(2, upper) ?: base.coerceIn(2, upper)
 }
 
 internal fun computeTournamentContestantCount(
     readyKeyCount: Int,
     preset: SwarmPreset,
-    maxCallsPerRun: Int
+    maxCallsPerRun: Int,
+    overrideCount: Int? = null
 ): Int {
     val base = when (preset) {
         SwarmPreset.TURBO -> if (readyKeyCount <= 1) 2 else 3
         SwarmPreset.BALANCED -> 3
         SwarmPreset.GOD_MODE -> if (readyKeyCount <= 1) 3 else 4
     }
-    return base.coerceAtMost((maxCallsPerRun - 1).coerceIn(2, 4))
+    val upper = (maxCallsPerRun - 1).coerceIn(2, 4)
+    return overrideCount?.coerceIn(2, upper) ?: base.coerceAtMost(upper)
 }
+
+internal fun computeRemainingPlanAngleBudget(maxCallsPerRun: Int, reservedCallsSoFar: Int): Int =
+    (maxCallsPerRun - reservedCallsSoFar - 1).coerceIn(1, 6)
 
 internal fun tournamentContestantProfiles(count: Int): List<TournamentContestantProfile> {
     val profiles = listOf(
@@ -220,9 +225,12 @@ internal fun resolveSwarmThinking(
     model: SwarmModelDescriptor,
     requestedTier: SwarmThinkingTier,
     preset: SwarmPreset,
-    isJudge: Boolean
+    isJudge: Boolean,
+    role: SwarmAgentRole? = null
 ): ResolvedSwarmThinking {
-    val tier = if (requestedTier != SwarmThinkingTier.AUTO) requestedTier else when (preset) {
+    val tier = if (requestedTier != SwarmThinkingTier.AUTO) requestedTier else if (
+        role == SwarmAgentRole.PLANNER || role == SwarmAgentRole.GAP_DETECTOR
+    ) SwarmThinkingTier.LOW else when (preset) {
         SwarmPreset.TURBO -> SwarmThinkingTier.LOW
         SwarmPreset.BALANCED -> if (isJudge) SwarmThinkingTier.MEDIUM else SwarmThinkingTier.LOW
         SwarmPreset.GOD_MODE -> if (isJudge) SwarmThinkingTier.XHIGH else SwarmThinkingTier.MEDIUM
@@ -266,60 +274,139 @@ internal fun workerTemperatureForRole(role: SwarmAgentRole): Double = when (role
     SwarmAgentRole.JUDGE, SwarmAgentRole.CONTESTANT, SwarmAgentRole.SPECIALIST -> SQUAD_TEMP_BALANCED
 }
 
-internal fun workerMaxOutputTokensForRole(role: SwarmAgentRole, modelMaxOutputTokens: Int): Int {
-    val desired = when (role) {
+internal fun workerMaxOutputTokensForRole(
+    role: SwarmAgentRole,
+    modelMaxOutputTokens: Int,
+    outputLengthTier: SwarmOutputLengthTier = SwarmOutputLengthTier.AUTO
+): Int {
+    val modelCap = modelMaxOutputTokens.coerceAtLeast(256)
+    val desired = if (outputLengthTier == SwarmOutputLengthTier.AUTO) when (role) {
         SwarmAgentRole.PLANNER, SwarmAgentRole.GAP_DETECTOR -> 900
         SwarmAgentRole.WEB_SEARCHER, SwarmAgentRole.VERIFIER, SwarmAgentRole.CRITIC -> 1_200
         SwarmAgentRole.ARCHITECT, SwarmAgentRole.CONTESTANT, SwarmAgentRole.SPECIALIST, SwarmAgentRole.MAPPER, SwarmAgentRole.REDUCER -> 1_800
         SwarmAgentRole.JUDGE -> 4_096
+    } else when (role) {
+        SwarmAgentRole.PLANNER, SwarmAgentRole.GAP_DETECTOR -> when (outputLengthTier) {
+            SwarmOutputLengthTier.COMPACT -> 700
+            SwarmOutputLengthTier.STANDARD -> 900
+            SwarmOutputLengthTier.LONG -> 1_400
+            SwarmOutputLengthTier.MAX -> modelCap
+            SwarmOutputLengthTier.AUTO -> 900
+        }
+        SwarmAgentRole.JUDGE -> when (outputLengthTier) {
+            SwarmOutputLengthTier.COMPACT -> 2_048
+            SwarmOutputLengthTier.STANDARD -> 4_096
+            SwarmOutputLengthTier.LONG -> 8_192
+            SwarmOutputLengthTier.MAX -> modelCap
+            SwarmOutputLengthTier.AUTO -> 4_096
+        }
+        else -> when (outputLengthTier) {
+            SwarmOutputLengthTier.COMPACT -> 900
+            SwarmOutputLengthTier.STANDARD -> 1_600
+            SwarmOutputLengthTier.LONG -> 3_200
+            SwarmOutputLengthTier.MAX -> modelCap
+            SwarmOutputLengthTier.AUTO -> 1_600
+        }
     }
-    return desired.coerceAtMost(modelMaxOutputTokens)
+    return desired.coerceAtMost(modelCap)
+}
+
+internal data class ResolvedSwarmOutputBudget(val maxOutputTokens: Int, val thinkingBudget: Int?)
+
+internal fun resolveSwarmOutputBudget(
+    role: SwarmAgentRole,
+    modelMaxOutputTokens: Int,
+    resolvedThinking: ResolvedSwarmThinking,
+    outputLengthTier: SwarmOutputLengthTier = SwarmOutputLengthTier.AUTO,
+    thinkingBudgetMin: Int? = null
+): ResolvedSwarmOutputBudget {
+    val modelCap = modelMaxOutputTokens.coerceAtLeast(256)
+    val visibleTarget = workerMaxOutputTokensForRole(role, modelCap, outputLengthTier)
+    if (resolvedThinking.thinkingBudget != null) {
+        val rawBudget = resolvedThinking.thinkingBudget.coerceAtLeast(0)
+        if (rawBudget == 0) return ResolvedSwarmOutputBudget(visibleTarget.coerceAtMost(modelCap), 0)
+        val minVisible = minOf(visibleTarget, 512).coerceAtMost(modelCap / 2)
+        val maxAllowedBudget = (modelCap - minVisible).coerceAtLeast(0)
+        var safeBudget = rawBudget.coerceAtMost(maxAllowedBudget)
+        if (thinkingBudgetMin != null && thinkingBudgetMin > 0 && safeBudget < thinkingBudgetMin) {
+            safeBudget = if (thinkingBudgetMin < modelCap) thinkingBudgetMin else (modelCap - 1).coerceAtLeast(0)
+        }
+        val finalMaxOutput = (safeBudget + visibleTarget).coerceAtMost(modelCap)
+            .coerceAtLeast((safeBudget + 1).coerceAtMost(modelCap))
+        if (safeBudget >= finalMaxOutput) safeBudget = (finalMaxOutput - 1).coerceAtLeast(0)
+        return ResolvedSwarmOutputBudget(finalMaxOutput, safeBudget)
+    }
+    if (!resolvedThinking.thinkingLevel.isNullOrBlank()) {
+        val levelHeadroom = when (resolvedThinking.thinkingLevel.trim().lowercase(Locale.ROOT)) {
+            "minimal" -> 512
+            "low" -> 1_024
+            "medium" -> 3_072
+            "high" -> 6_144
+            "xhigh" -> 12_288
+            else -> 0
+        }
+        val finalMaxOutput = (visibleTarget + levelHeadroom).coerceAtMost(modelCap)
+        return ResolvedSwarmOutputBudget(finalMaxOutput, null)
+    }
+    return ResolvedSwarmOutputBudget(visibleTarget.coerceAtMost(modelCap), null)
 }
 
 internal fun extractJsonBlock(raw: String): String? {
-    fun balancedBlock(text: String): String? {
-        var start = -1
-        var depth = 0
-        var inString = false
-        var escaped = false
-        for (i in text.indices) {
-            val c = text[i]
-            if (start < 0) {
-                if (c == '{' || c == '[') { start = i; depth = 1 }
-                continue
-            }
-            if (inString) {
-                if (escaped) escaped = false
-                else if (c == '\\') escaped = true
-                else if (c == '"') inString = false
-                continue
-            }
-            when (c) {
-                '"' -> inString = true
-                '{', '[' -> depth++
-                '}', ']' -> {
-                    depth--
-                    if (depth == 0) return text.substring(start, i + 1)
+    fun findBestJsonCandidate(text: String): String? {
+        var pos = 0
+        var quotedArrayCandidate: String? = null
+        var fallbackArrayCandidate: String? = null
+        while (pos < text.length) {
+            val start = (pos until text.length).firstOrNull { text[it] == '{' || text[it] == '[' } ?: break
+            val stack = mutableListOf<Char>()
+            var inString = false
+            var escaped = false
+            var end = -1
+            for (i in start until text.length) {
+                val c = text[i]
+                if (inString) {
+                    if (escaped) escaped = false
+                    else if (c == '\\') escaped = true
+                    else if (c == '"') inString = false
+                    continue
+                }
+                when (c) {
+                    '"' -> inString = true
+                    '{', '[' -> stack.add(c)
+                    '}', ']' -> {
+                        if (stack.isEmpty()) break
+                        val opener = stack.removeAt(stack.lastIndex)
+                        if ((opener == '{' && c != '}') || (opener == '[' && c != ']')) break
+                        if (stack.isEmpty()) { end = i; break }
+                    }
                 }
             }
+            if (end < 0) { pos = start + 1; continue }
+            val candidate = text.substring(start, end + 1)
+            val tier = runCatching {
+                when {
+                    candidate.startsWith('{') -> { JSONObject(candidate); 1 }
+                    else -> {
+                        val array = JSONArray(candidate)
+                        if ((0 until array.length()).any { array.opt(it) is JSONObject }) 1
+                        else if (candidate.contains('"')) 2 else 3
+                    }
+                }
+            }.getOrNull()
+            when (tier) {
+                1 -> return candidate
+                2 -> if (quotedArrayCandidate == null) quotedArrayCandidate = candidate
+                3 -> if (fallbackArrayCandidate == null) fallbackArrayCandidate = candidate
+            }
+            pos = end + 1
         }
-        return null
+        return quotedArrayCandidate ?: fallbackArrayCandidate
     }
     val fenceRegex = Regex("(?s)```(?:json)?\\s*(.*?)```", RegexOption.IGNORE_CASE)
-    val fenced = fenceRegex.findAll(raw).toList()
-    if (fenced.isNotEmpty()) {
-        for (match in fenced) {
-            val candidate = balancedBlock(match.groupValues[1])
-            if (candidate != null) return candidate
-        }
+    for (match in fenceRegex.findAll(raw)) {
+        findBestJsonCandidate(match.groupValues[1])?.let { return it }
     }
-    val candidate = balancedBlock(raw) ?: return null
-    return try {
-        validateJsonCandidate(candidate)
-        candidate
-    } catch (_: Exception) {
-        candidate
-    }
+    return findBestJsonCandidate(raw)
 }
 
 private fun validateJsonCandidate(candidate: String) {
@@ -349,7 +436,7 @@ private fun parseTaskArray(array: JSONArray, originalQuery: String, limit: Int):
             is String -> { title = item.trim(); prompt = item.trim() }
             else -> continue
         }
-        if (title.isBlank() || prompt.isBlank()) continue
+        if (title.isBlank()) continue
         if (!seen.add(title.lowercase(Locale.ROOT))) continue
         result += SwarmSubTask("angle_${result.size + 1}", title, prompt.ifBlank { "Research $title in the context of: $originalQuery" })
         if (result.size >= limit) break
