@@ -197,8 +197,7 @@ class ZunoSwarmEngineTest {
         assertWebToolsDisabled(gateway)
         val gemmaGateway = FakeSwarmGateway()
         engine(gemmaGateway).execute(request(
-            accounts = accounts(3),
-            config = SwarmConfig(workerModelOverrideId = "gemma-4-26b-a4b-it", judgeModelOverrideId = judgeId),
+            accounts = accounts(3),            config = SwarmConfig(workerModelOverrideId = "gemma-4-26b-a4b-it", judgeModelOverrideId = judgeId),
             chatSafetySettings = listOf(ModelSafetySetting("HARM_CATEGORY_HARASSMENT", "BLOCK_LOW_AND_ABOVE"))
         ))
         assertTrue(gemmaGateway.calls.filter { it.modelId.startsWith("gemma") }.all { it.settings.safetySettings.isEmpty() })
@@ -365,10 +364,15 @@ class ZunoSwarmEngineTest {
             index == 1, 1_700_000_000_000L, 1_700_000_000_000L)
     }
 
-    private fun engine(gateway: FakeSwarmGateway, store: SwarmBlackBoxStore? = null) = ZunoSwarmEngine(
+    private fun engine(
+        gateway: FakeSwarmGateway,
+        store: SwarmBlackBoxStore? = null,
+        hedgeDelayOverrideMillis: Long? = null
+    ) = ZunoSwarmEngine(
         pool = SmartApiPool(SwarmEngineTestPoolStore()), gateway = gateway, blackBoxStore = store,
         clock = { 1_700_000_000_000L }, staggerDelayMillis = 0L, networkRetryDelayMillis = 0L,
-        leaseWaitRetryDelayMillis = 0L, ioDispatcher = Dispatchers.Default
+        leaseWaitRetryDelayMillis = 0L, ioDispatcher = Dispatchers.Default,
+        hedgeDelayOverrideMillis = hedgeDelayOverrideMillis
     )
 
     private fun enginePool(engine: ZunoSwarmEngine): SmartApiPool {
@@ -397,8 +401,7 @@ class ZunoSwarmEngineTest {
                 engine(gateway, store).execute(
                     request(
                         recipe = SwarmRecipe.CUSTOM_SQUAD,
-                        accounts = accounts(4),
-                        config = SwarmConfig(workerModelOverrideId = "gemma-4-26b-a4b-it", judgeModelOverrideId = judgeId)
+                        accounts = accounts(4),                        config = SwarmConfig(workerModelOverrideId = "gemma-4-26b-a4b-it", judgeModelOverrideId = judgeId)
                     ).copy(customSquad = squad)
                 )
             }
@@ -597,8 +600,7 @@ class ZunoSwarmEngineTest {
             config = SwarmConfig(
                 recipe = SwarmRecipe.DEEP_RESEARCH,
                 workerModelOverrideId = workerId,
-                judgeModelOverrideId = judgeId,
-                includeRecentChatContext = false
+                judgeModelOverrideId = judgeId,                includeRecentChatContext = false
             ),
             recentChatTurns = listOf("user" to "Secret prior turn")
         ))
@@ -610,24 +612,19 @@ class ZunoSwarmEngineTest {
     fun turboHedgeWinnerCountIsPersistedInOutcomeTraceAndLiveState() = runBlocking {
         val gateway = FakeSwarmGateway()
         val primaryStarted = CompletableDeferred<Unit>()
+        val stalledPrimary = java.util.concurrent.atomic.AtomicBoolean(false)
         gateway.behavior = { call ->
-            if (call.accountId == "account-1" && call.prompt.contains("Identify subtle edge cases")) {
+            if (call.prompt.contains("Identify subtle edge cases") && stalledPrimary.compareAndSet(false, true)) {
                 primaryStarted.complete(Unit)
                 CompletableDeferred<Unit>().await()
             }
             null
         }
-        val enabledAccounts = (1..5).map { index ->
-            ApiAccountEntity(
-                "account-$index", "Account $index", "Project $index", "alias-$index",
-                true, 1_700_000_000_000L, 1_700_000_000_000L
-            )
-        }
-        val engine = engine(gateway)
+        val engine = engine(gateway, hedgeDelayOverrideMillis = 25L)
         val run = async(Dispatchers.Default) {
             engine.execute(request(
                 recipe = SwarmRecipe.WAR_ROOM,
-                accounts = enabledAccounts,
+                accounts = accounts(6),
                 config = SwarmConfig(
                     recipe = SwarmRecipe.WAR_ROOM,
                     preset = SwarmPreset.TURBO,
