@@ -1,45 +1,49 @@
 package com.ahmedbadr.myai.swarm
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AltRoute
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Balance
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.AltRoute
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -52,21 +56,35 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ahmedbadr.myai.gemini.ModelCapabilityRegistry
 import com.ahmedbadr.myai.gemini.ModelSafetySetting
+import com.ahmedbadr.myai.ui.components.ZunoBottomSheetDefaults
+import com.ahmedbadr.myai.ui.components.ZunoBottomSheetHeader
+import com.ahmedbadr.myai.ui.components.ZunoBottomSheetStickyFooter
 import com.ahmedbadr.myai.ui.components.ZunoCard
-import com.ahmedbadr.myai.ui.components.ZunoSectionHeader
 import com.ahmedbadr.myai.ui.components.ZunoGroupedModelSettingDropdown
 import com.ahmedbadr.myai.ui.components.ZunoSafetyCatalog
 import com.ahmedbadr.myai.ui.components.ZunoSafetyDropdown
-import com.ahmedbadr.myai.ui.components.ZunoPrimaryButton
+import com.ahmedbadr.myai.ui.components.ZunoSectionHeader
 import com.ahmedbadr.myai.ui.components.ZunoSelectablePill
+import com.ahmedbadr.myai.ui.components.ZunoSheetDragHandle
+import com.ahmedbadr.myai.ui.components.ZunoPrimaryButton
 import com.ahmedbadr.myai.ui.theme.ZunoDesignTokens
+import com.ahmedbadr.myai.ui.theme.tabularNums
+import com.ahmedbadr.myai.zunoOutlinedTextFieldColors
+
+internal fun formatReadyKeysLabel(readyKeysCount: Int): String {
+    val safe = readyKeysCount.coerceAtLeast(0)
+    return if (safe == 1) "1 key ready" else "$safe keys ready"
+}
+
 internal data class SwarmPresetVisuals(
     val preset: SwarmPreset,
     val label: String,
@@ -83,15 +101,15 @@ internal val SWARM_PRESET_DISPLAY_ORDER = listOf(
 
 internal fun swarmPresetVisuals(preset: SwarmPreset): SwarmPresetVisuals = when (preset) {
     SwarmPreset.BALANCED -> SwarmPresetVisuals(
-        preset, "Balanced", Icons.Rounded.Balance, Color(0xFF60A5FA),
+        preset, "Balanced", Icons.Rounded.Balance, ZunoDesignTokens.ChatAccent,
         "Auto: Low worker / Medium judge thinking · Balanced Judge model · standard depth."
     )
     SwarmPreset.TURBO -> SwarmPresetVisuals(
-        preset, "Turbo", Icons.Rounded.Bolt, Color(0xFF34D399),
+        preset, "Turbo", Icons.Rounded.Bolt, ZunoDesignTokens.StatusSuccess,
         "Auto: Low worker & judge thinking · Workhorse Judge model · fastest runs."
     )
     SwarmPreset.GOD_MODE -> SwarmPresetVisuals(
-        preset, "God Mode", Icons.Rounded.LocalFireDepartment, Color(0xFFF59E0B),
+        preset, "God Mode", Icons.Rounded.LocalFireDepartment, ZunoDesignTokens.StatusWarning,
         "Auto: Medium worker / xHigh judge thinking · Heavyweight Judge · max depth."
     )
 }
@@ -138,35 +156,67 @@ internal fun SwarmSettingsSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface
+        shape = ZunoBottomSheetDefaults.Shape,
+        containerColor = ZunoBottomSheetDefaults.containerColor(),
+        contentColor = ZunoBottomSheetDefaults.contentColor(),
+        dragHandle = { ZunoSheetDragHandle() }
     ) {
         Column(modifier = Modifier.fillMaxWidth().imePadding()) {
+            ZunoBottomSheetHeader(
+                title = "Agent Swarm Settings",
+                icon = Icons.Rounded.AutoAwesome,
+                accentColor = ZunoDesignTokens.AgentAccent,
+                onClose = onDismiss
+            )
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("Agent Swarm Settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    val badgeColor = if (readyKeysCount > 0) Color(0xFF34D399) else MaterialTheme.colorScheme.error
-                    Surface(shape = ZunoDesignTokens.PillShape, color = badgeColor.copy(alpha = 0.14f)) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            androidx.compose.foundation.layout.Box(Modifier.size(6.dp).clip(CircleShape).background(badgeColor))
-                            Text("$readyKeysCount keys ready", style = MaterialTheme.typography.labelSmall, color = badgeColor)
-                        }
+                val badgeColor = if (readyKeysCount > 0) ZunoDesignTokens.StatusSuccess else MaterialTheme.colorScheme.error
+                Surface(
+                    shape = ZunoDesignTokens.PillShape,
+                    color = badgeColor.copy(alpha = 0.14f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.size(6.dp).background(badgeColor, CircleShape))
+                        Text(
+                            formatReadyKeysLabel(readyKeysCount),
+                            style = MaterialTheme.typography.labelSmall.tabularNums(),
+                            color = badgeColor,
+                            maxLines = 1
+                        )
                     }
                 }
-                TextButton(onClick = onOpenApiPoolSettings, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp, vertical = 5.dp)) {
-                    Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("API Keys & Pool", maxLines = 1)
+                Spacer(Modifier.weight(1f))
+                Surface(
+                    onClick = onOpenApiPoolSettings,
+                    shape = ZunoDesignTokens.PillShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder),
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Row(
+                        Modifier.defaultMinSize(minHeight = 34.dp).padding(horizontal = 11.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(15.dp),
+                            tint = ZunoDesignTokens.AgentAccent)
+                        Text(
+                            "API Keys & Pool",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
             }
+            HorizontalDivider(color = ZunoDesignTokens.HairlineDivider)
 
             Column(
                 modifier = Modifier.weight(1f, fill = false).fillMaxWidth()
@@ -174,34 +224,68 @@ internal fun SwarmSettingsSheet(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 SettingsSection("Quick Presets", Icons.Rounded.AutoAwesome) {
+                    val activePresetVisuals = swarmPresetVisuals(config.preset)
                     SwarmPillStrip {
                         SWARM_PRESET_DISPLAY_ORDER.forEach { preset ->
                             val visuals = swarmPresetVisuals(preset)
-                            Surface(
-                                modifier = Modifier.clip(ZunoDesignTokens.PillShape).clickable {
-                                    onUpdateConfig(config.copy(preset = preset))
-                                },
-                                shape = ZunoDesignTokens.PillShape,
-                                color = if (config.preset == preset) visuals.accentColor.copy(alpha = 0.18f)
+                            val selected = config.preset == preset
+                            val containerColor by animateColorAsState(
+                                targetValue = if (selected) visuals.accentColor.copy(alpha = 0.18f)
                                     else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, if (config.preset == preset) visuals.accentColor
-                                    else MaterialTheme.colorScheme.outlineVariant)
+                                animationSpec = tween(160),
+                                label = "swarmPresetContainer"
+                            )
+                            val borderColor by animateColorAsState(
+                                targetValue = if (selected) visuals.accentColor else ZunoDesignTokens.SubtleBorder,
+                                animationSpec = tween(160),
+                                label = "swarmPresetBorder"
+                            )
+                            val iconColor by animateColorAsState(
+                                targetValue = if (selected) visuals.accentColor else visuals.accentColor.copy(alpha = 0.8f),
+                                animationSpec = tween(160),
+                                label = "swarmPresetIcon"
+                            )
+                            val labelColor by animateColorAsState(
+                                targetValue = if (selected) visuals.accentColor else MaterialTheme.colorScheme.onSurface,
+                                animationSpec = tween(160),
+                                label = "swarmPresetLabel"
+                            )
+                            Surface(
+                                onClick = { onUpdateConfig(config.copy(preset = preset)) },
+                                modifier = Modifier,
+                                shape = ZunoDesignTokens.PillShape,
+                                color = containerColor,
+                                border = BorderStroke(1.dp, borderColor)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(visuals.icon, contentDescription = null, modifier = Modifier.size(16.dp),
-                                        tint = if (config.preset == preset) visuals.accentColor else visuals.accentColor.copy(alpha = 0.8f))
-                                    Text(visuals.label, style = MaterialTheme.typography.labelLarge,
-                                        color = if (config.preset == preset) visuals.accentColor else MaterialTheme.colorScheme.onSurface)
+                                    Icon(visuals.icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = iconColor)
+                                    Text(visuals.label, style = MaterialTheme.typography.labelLarge, color = labelColor)
                                 }
                             }
                         }
                     }
-                    Text(swarmPresetVisuals(config.preset).autoPolicyCaption,
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val captionBorderColor by animateColorAsState(
+                        targetValue = activePresetVisuals.accentColor.copy(alpha = 0.32f),
+                        animationSpec = tween(160),
+                        label = "swarmPresetCaptionBorder"
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, captionBorderColor)
+                    ) {
+                        Text(
+                            activePresetVisuals.autoPolicyCaption,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 SettingsSection("Models & Thinking", Icons.Rounded.Psychology) {
@@ -213,8 +297,15 @@ internal fun SwarmSettingsSheet(
                         onSelectModel = { onUpdateConfig(config.copy(workerModelOverrideId = it.takeIf(String::isNotBlank))) }
                     )
                     if (config.workerModelOverrideId == null) {
-                        Text("Auto: $workerDisplayName (Workhorse)", style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Surface(
+                            shape = ZunoDesignTokens.PillShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)
+                        ) {
+                            Text("Auto: $workerDisplayName (Workhorse)", modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     if (workerThinkingSupported) {
                         Text("Worker Thinking", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
@@ -225,7 +316,7 @@ internal fun SwarmSettingsSheet(
                         Text("Thinking controls are not supported by this model.", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = Color.White.copy(alpha = 0.06f))
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = ZunoDesignTokens.HairlineDivider)
                     ZunoGroupedModelSettingDropdown(
                         label = "Judge Model",
                         selectedModelId = config.judgeModelOverrideId.orEmpty(),
@@ -234,8 +325,15 @@ internal fun SwarmSettingsSheet(
                         onSelectModel = { onUpdateConfig(config.copy(judgeModelOverrideId = it.takeIf(String::isNotBlank))) }
                     )
                     if (config.judgeModelOverrideId == null) {
-                        Text("Auto: $judgeDisplayName", style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Surface(
+                            shape = ZunoDesignTokens.PillShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)
+                        ) {
+                            Text("Auto: $judgeDisplayName", modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     if (judgeThinkingSupported) {
                         Text("Judge Thinking", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
@@ -249,7 +347,7 @@ internal fun SwarmSettingsSheet(
                 }
 
                 SettingsSection("Parallelism & Quota Guardrails", Icons.Rounded.Hub) {
-                    Text("Max Parallel Lanes", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Max Parallel Lanes", style = MaterialTheme.typography.labelMedium.tabularNums(), fontWeight = FontWeight.SemiBold)
                     SwarmPillStrip {
                         SwarmPill("Auto", config.manualConcurrencyCap == null) {
                             onUpdateConfig(config.copy(manualConcurrencyCap = null))
@@ -260,7 +358,7 @@ internal fun SwarmSettingsSheet(
                             }
                         }
                     }
-                    Text("Call Budget per Run", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Call Budget per Run", style = MaterialTheme.typography.labelMedium.tabularNums(), fontWeight = FontWeight.SemiBold)
                     SwarmPillStrip {
                         listOf(6 to "Light (6)", 12 to "Standard (12)", 20 to "Beast (20)").forEach { (calls, label) ->
                             SwarmPill(label, config.maxCallsPerRun == calls) {
@@ -268,7 +366,7 @@ internal fun SwarmSettingsSheet(
                             }
                         }
                     }
-                    Text("Chat Quota Reserve (15%)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Chat Quota Reserve (15%)", style = MaterialTheme.typography.labelMedium.tabularNums(), fontWeight = FontWeight.SemiBold)
                     SwarmPillStrip {
                         SwarmPill("Soft (Recommended)", config.reserveMode == SwarmReserveMode.SOFT) {
                             onUpdateConfig(config.copy(reserveMode = SwarmReserveMode.SOFT, reserveFraction = 0.15))
@@ -280,10 +378,14 @@ internal fun SwarmSettingsSheet(
                     Text(
                         if (config.reserveMode == SwarmReserveMode.SOFT) "Prefer preserving 15% for Chat; Swarm may borrow it when needed."
                         else "Keep 15% of available quota locked for Chat during Swarm runs.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.bodySmall.tabularNums(), color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = Color.White.copy(alpha = 0.06f))
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = ZunoDesignTokens.HairlineDivider)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text("Adaptive Turbo Hedge", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Text("Race slow lanes on spare keys outside Chat Reserve; cancels the slower request immediately.",
@@ -294,7 +396,11 @@ internal fun SwarmSettingsSheet(
                     }
                 }
 
-                SettingsSection("Judge Output Style · Kitchen vs Dining Room", Icons.Rounded.EditNote) {
+                SettingsSection(
+                    title = "Judge Output Style",
+                    icon = Icons.Rounded.EditNote,
+                    subtitle = "Kitchen vs Dining Room · isolated workers, styled final judge"
+                ) {
                     SwarmPillStrip {
                         SwarmPill("Clean Neutral", config.judgeStyleMode == SwarmJudgeStyleMode.CLEAN_NEUTRAL) {
                             onUpdateConfig(config.copy(judgeStyleMode = SwarmJudgeStyleMode.CLEAN_NEUTRAL))
@@ -308,13 +414,18 @@ internal fun SwarmSettingsSheet(
                     }
                     Text("Workers always run in an isolated clean room without chat system prompts.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (config.judgeStyleMode == SwarmJudgeStyleMode.CUSTOM_AGENT) {
+                    AnimatedVisibility(visible = config.judgeStyleMode == SwarmJudgeStyleMode.CUSTOM_AGENT) {
                         OutlinedTextField(
                             value = config.customJudgeInstruction,
                             onValueChange = { onUpdateConfig(config.copy(customJudgeInstruction = it)) },
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("Custom Judge Instruction") },
-                            minLines = 3, maxLines = 7, shape = RoundedCornerShape(14.dp)
+                            placeholder = { Text("e.g., Answer in concise Arabic bullet points with an executive summary first") },
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
+                            colors = zunoOutlinedTextFieldColors(),
+                            minLines = 3,
+                            maxLines = 7,
+                            shape = RoundedCornerShape(14.dp)
                         )
                     }
                 }
@@ -329,26 +440,32 @@ internal fun SwarmSettingsSheet(
                             onUpdateConfig(config.copy(safetyMode = SwarmSafetyMode.CUSTOM))
                         }
                     }
-                    if (config.safetyMode == SwarmSafetyMode.CUSTOM) {
-                        ZunoSafetyCatalog.categories.forEach { category ->
-                            ZunoSafetyDropdown(
-                                label = category.label,
-                                selectedThresholdKey = safetyMap[category.key] ?: "HARM_BLOCK_THRESHOLD_UNSPECIFIED",
-                                onSelectThreshold = { selected ->
-                                    val updated = safetyMap.toMutableMap()
-                                    if (selected == "HARM_BLOCK_THRESHOLD_UNSPECIFIED") updated.remove(category.key)
-                                    else updated[category.key] = selected
-                                    onUpdateCustomSafetySettings(updated.map { (key, threshold) -> ModelSafetySetting(key, threshold) })
-                                }
-                            )
+                    AnimatedVisibility(visible = config.safetyMode == SwarmSafetyMode.CUSTOM) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ZunoSafetyCatalog.categories.forEach { category ->
+                                ZunoSafetyDropdown(
+                                    label = category.label,
+                                    selectedThresholdKey = safetyMap[category.key] ?: "HARM_BLOCK_THRESHOLD_UNSPECIFIED",
+                                    onSelectThreshold = { selected ->
+                                        val updated = safetyMap.toMutableMap()
+                                        if (selected == "HARM_BLOCK_THRESHOLD_UNSPECIFIED") updated.remove(category.key)
+                                        else updated[category.key] = selected
+                                        onUpdateCustomSafetySettings(updated.map { (key, threshold) -> ModelSafetySetting(key, threshold) })
+                                    }
+                                )
+                            }
+                            Text("Less restrictive settings may be subject to Google review or project restrictions.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text("Less restrictive settings may be subject to Google review or project restrictions.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
 
                 SettingsSection("Workflow", Icons.Rounded.AltRoute) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text("Review Plan Before Launch", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Text("Pause Deep Analysis after Wave 1 to edit, trim, or add angles before workers run.",
@@ -357,8 +474,12 @@ internal fun SwarmSettingsSheet(
                         Switch(checked = config.requirePlanApproval,
                             onCheckedChange = { onUpdateConfig(config.copy(requirePlanApproval = it)) })
                     }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = Color.White.copy(alpha = 0.06f))
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = ZunoDesignTokens.HairlineDivider)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text("One-Shot Mode", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Text("Return to Chat automatically after each Swarm run",
@@ -367,8 +488,12 @@ internal fun SwarmSettingsSheet(
                         Switch(checked = config.oneShotReturnToChat,
                             onCheckedChange = { onUpdateConfig(config.copy(oneShotReturnToChat = it)) })
                     }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = Color.White.copy(alpha = 0.06f))
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = ZunoDesignTokens.HairlineDivider)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text("Background Swarm Run", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Text("Keep long runs alive with a live progress notification and Stop action when switching apps or locking the screen.",
@@ -383,23 +508,23 @@ internal fun SwarmSettingsSheet(
                 }
             }
 
-            HorizontalDivider(color = ZunoDesignTokens.HairlineDivider)
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+            ZunoBottomSheetStickyFooter {
+                Text("Changes save automatically", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Changes save automatically", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { showResetConfirm = true }) {
-                            Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Reset Defaults")
-                        }
-                        ZunoPrimaryButton(text = "Done", onClick = onDismiss)
+                    TextButton(
+                        onClick = { showResetConfirm = true },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reset Defaults")
                     }
+                    ZunoPrimaryButton(text = "Done", onClick = onDismiss)
                 }
             }
         }
@@ -424,14 +549,25 @@ internal fun SwarmSettingsSheet(
 }
 
 @Composable
-internal fun SettingsSection(title: String, icon: ImageVector, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsSection(
+    title: String,
+    icon: ImageVector,
+    subtitle: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
     ZunoCard(
         modifier = Modifier.fillMaxWidth(),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalSpacing = 12.dp,
         content = {
-            ZunoSectionHeader(icon = icon, title = title)
+            ZunoSectionHeader(
+                icon = icon,
+                title = title,
+                subtitle = subtitle,
+                iconTint = ZunoDesignTokens.AgentAccent,
+                iconContainerColor = ZunoDesignTokens.AgentAccentContainer
+            )
             content(this)
         }
     )
@@ -439,20 +575,41 @@ internal fun SettingsSection(title: String, icon: ImageVector, content: @Composa
 
 @Composable
 internal fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    SettingsSection(title, Icons.Rounded.AutoAwesome, content)
+    SettingsSection(title, Icons.Rounded.AutoAwesome, content = content)
 }
 
 @Composable
 internal fun SwarmPillStrip(content: @Composable RowScope.() -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) { content(this) }
+    val scrollState = rememberScrollState()
+    val fadeColor = MaterialTheme.colorScheme.surfaceContainer
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(scrollState),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) { content(this) }
+        if (scrollState.canScrollBackward) {
+            Box(
+                modifier = Modifier.align(Alignment.CenterStart).width(16.dp).height(36.dp)
+                    .background(Brush.horizontalGradient(listOf(fadeColor, Color.Transparent)))
+            )
+        }
+        if (scrollState.canScrollForward) {
+            Box(
+                modifier = Modifier.align(Alignment.CenterEnd).width(16.dp).height(36.dp)
+                    .background(Brush.horizontalGradient(listOf(Color.Transparent, fadeColor)))
+            )
+        }
+    }
 }
 
 @Composable
 internal fun SwarmPill(label: String, selected: Boolean, onClick: () -> Unit) {
-    ZunoSelectablePill(label = label, selected = selected, onClick = onClick)
+    ZunoSelectablePill(
+        label = label,
+        selected = selected,
+        onClick = onClick,
+        accentColor = ZunoDesignTokens.AgentAccent
+    )
 }
 
 @Composable
@@ -480,18 +637,5 @@ internal fun ThinkingTierStrip(
                 selected == tier
             ) { onSelect(tier) }
         }
-    }
-}
-
-@Composable
-internal fun WarningPill(message: String) {
-    Surface(
-        color = Color(0xFF332400),
-        shape = RoundedCornerShape(50),
-        border = BorderStroke(1.dp, Color(0xFFFFB74D).copy(alpha = 0.55f))
-    ) {
-        Text(message, modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-            style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFCC80),
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
