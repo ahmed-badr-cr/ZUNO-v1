@@ -72,6 +72,7 @@ import com.ahmedbadr.myai.ui.components.ZunoDestructiveButton
 import com.ahmedbadr.myai.ui.components.ZunoPrimaryButton
 import com.ahmedbadr.myai.ui.components.ZunoTonalButton
 import com.ahmedbadr.myai.ui.theme.ZunoDesignTokens
+import com.ahmedbadr.myai.ui.theme.tabularNums
 
 internal fun formatAudioInstructionCounter(length: Int, maxChars: Int = GeminiAudioUnderstandingClient.MAX_INSTRUCTION_CHARS): String {
     val safeLength = length.coerceAtLeast(0)
