@@ -79,7 +79,7 @@ import java.util.Locale
 
 internal fun formatContextMeterTokens(tokens: Int): String = when {
     tokens >= 1_000_000 -> String.format(Locale.US, "%.1fM", tokens / 1_000_000f)
-    tokens >= 10_000 -> "${tokens / 1_000}K"
+    tokens >= 10_000 -> "${String.format(Locale.US, "%.1f", tokens / 1_000f).removeSuffix(".0")}K"
     tokens >= 1_000 -> String.format(Locale.US, "%.1fK", tokens / 1_000f)
     else -> "$tokens"
 }
