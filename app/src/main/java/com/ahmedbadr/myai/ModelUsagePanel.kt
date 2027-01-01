@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
@@ -210,7 +211,7 @@ private fun UsageStatTile(
                 val barColor = when {
                     progressFractionClamped >= 0.95f -> MaterialTheme.colorScheme.error
                     progressFractionClamped >= 0.80f -> ZunoDesignTokens.StatusWarning
-                    else -> ZunoDesignTokens.StatusSuccess
+                    else -> MaterialTheme.colorScheme.primary
                 }
                 LinearProgressIndicator(
                     progress = { animatedProgress },
