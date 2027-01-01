@@ -43,6 +43,18 @@ internal class SwarmPreferencesStore internal constructor(private val store: Swa
             } else {
                 json.optInt("manualConcurrencyCap", 1).coerceIn(1, DEFAULT_MOBILE_MAX_CONCURRENCY)
             }
+            val deepResearchAngleOverride =
+                if (!json.has("deepResearchAngleCountOverride") || json.isNull("deepResearchAngleCountOverride")) {
+                    null
+                } else {
+                    json.optInt("deepResearchAngleCountOverride", 3).coerceIn(2, 6)
+                }
+            val bestOfNCountOverride =
+                if (!json.has("bestOfNContestantCountOverride") || json.isNull("bestOfNContestantCountOverride")) {
+                    null
+                } else {
+                    json.optInt("bestOfNContestantCountOverride", 3).coerceIn(2, 4)
+                }
             SwarmConfig(
                 recipe = enumValue(json.optNullableString("recipe"), SwarmRecipe.DEEP_RESEARCH),
                 preset = enumValue(json.optNullableString("preset"), SwarmPreset.BALANCED),
@@ -61,7 +73,13 @@ internal class SwarmPreferencesStore internal constructor(private val store: Swa
                 requirePlanApproval = json.optBoolean("requirePlanApproval", false),
                 selectedCustomSquadId = json.optNullableString("selectedCustomSquadId"),
                 turboHedgeEnabled = json.optBoolean("turboHedgeEnabled", false),
-                backgroundRunServiceEnabled = json.optBoolean("backgroundRunServiceEnabled", false)
+                backgroundRunServiceEnabled = json.optBoolean("backgroundRunServiceEnabled", false),
+                workerOutputLengthTier = enumValue(json.optNullableString("workerOutputLengthTier"), SwarmOutputLengthTier.AUTO),
+                judgeOutputLengthTier = enumValue(json.optNullableString("judgeOutputLengthTier"), SwarmOutputLengthTier.AUTO),
+                deepResearchAngleCountOverride = deepResearchAngleOverride,
+                deepResearchVerificationEnabled = json.optBoolean("deepResearchVerificationEnabled", true),
+                bestOfNContestantCountOverride = bestOfNCountOverride,
+                includeRecentChatContext = json.optBoolean("includeRecentChatContext", true)
             )
         }.getOrDefault(SwarmConfig())
     }
@@ -86,6 +104,12 @@ internal class SwarmPreferencesStore internal constructor(private val store: Swa
             put("selectedCustomSquadId", config.selectedCustomSquadId ?: JSONObject.NULL)
             put("turboHedgeEnabled", config.turboHedgeEnabled)
             put("backgroundRunServiceEnabled", config.backgroundRunServiceEnabled)
+            put("workerOutputLengthTier", config.workerOutputLengthTier.name)
+            put("judgeOutputLengthTier", config.judgeOutputLengthTier.name)
+            put("deepResearchAngleCountOverride", config.deepResearchAngleCountOverride?.coerceIn(2, 6) ?: JSONObject.NULL)
+            put("deepResearchVerificationEnabled", config.deepResearchVerificationEnabled)
+            put("bestOfNContestantCountOverride", config.bestOfNContestantCountOverride?.coerceIn(2, 4) ?: JSONObject.NULL)
+            put("includeRecentChatContext", config.includeRecentChatContext)
         }
         store.putString(configKey, json.toString())
     }

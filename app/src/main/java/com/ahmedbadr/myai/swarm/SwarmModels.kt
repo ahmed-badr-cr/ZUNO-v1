@@ -8,6 +8,7 @@ internal enum class SwarmReserveMode { SOFT, STRICT }
 internal enum class SwarmSafetyMode { MATCH_CHAT, CUSTOM }
 internal enum class SwarmJudgeStyleMode { CLEAN_NEUTRAL, CUSTOM_AGENT, BORROW_CHAT_STYLE }
 internal enum class SwarmThinkingTier { AUTO, LOW, MEDIUM, HIGH, XHIGH }
+internal enum class SwarmOutputLengthTier { AUTO, COMPACT, STANDARD, LONG, MAX }
 internal enum class SwarmLaneStatus { QUEUED, RUNNING, COMPLETED, FILTERED_SAFETY, SKIPPED, FAILED }
 
 internal enum class CustomSquadPattern { PARALLEL_SPECIALISTS, LEAD_AND_CRITICS }
@@ -64,7 +65,13 @@ internal data class SwarmConfig(
     val requirePlanApproval: Boolean = false,
     val selectedCustomSquadId: String? = null,
     val turboHedgeEnabled: Boolean = false,
-    val backgroundRunServiceEnabled: Boolean = false
+    val backgroundRunServiceEnabled: Boolean = false,
+    val workerOutputLengthTier: SwarmOutputLengthTier = SwarmOutputLengthTier.AUTO,
+    val judgeOutputLengthTier: SwarmOutputLengthTier = SwarmOutputLengthTier.AUTO,
+    val deepResearchAngleCountOverride: Int? = null,
+    val deepResearchVerificationEnabled: Boolean = true,
+    val bestOfNContestantCountOverride: Int? = null,
+    val includeRecentChatContext: Boolean = true
 )
 
 internal data class TournamentContestantProfile(

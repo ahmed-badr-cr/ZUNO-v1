@@ -512,7 +512,8 @@ internal class GenerationViewModel(
 
     internal fun addPendingPlanAngle(title: String = "", prompt: String = "") {
         val drafts = pendingPlanDrafts.value
-        if (drafts.size < 6) {
+        val maxAngles = swarmState.value.pendingPlanMaxAngles.coerceIn(1, 6)
+        if (drafts.size < maxAngles) {
             pendingPlanDrafts.value = drafts + SwarmSubTask(
                 id = "custom-${UUID.randomUUID().toString().take(8)}",
                 title = title,

@@ -340,4 +340,116 @@ internal class SwarmPolicyAndFairShareTest {
         assertEquals(1_800, workerMaxOutputTokensForRole(SwarmAgentRole.SPECIALIST, 8_192))
     }
 
+
+    @Test
+    fun autoThinkingKeepsPlannerAndGapDetectorLowWhileHonoringExplicitOverrides() {
+        val levelModel = SwarmModelDescriptor(
+            id = "level-model", displayName = "Level model", tokensPerMinute = 1,
+            requestsPerDay = 1, requestsPerMinute = 1, maxOutputTokens = 65_536,
+            thinkingLevels = listOf("low", "medium", "high")
+        )
+        val budgetModel = SwarmModelDescriptor(
+            id = "budget-model", displayName = "Budget model", tokensPerMinute = 1,
+            requestsPerDay = 1, requestsPerMinute = 1, maxOutputTokens = 8_192,
+            thinkingLevels = emptyList<String>(), thinkingBudgetMin = 0, thinkingBudgetMax = 24_576
+        )
+        listOf(SwarmAgentRole.PLANNER, SwarmAgentRole.GAP_DETECTOR).forEach { role ->
+            assertEquals("low", resolveSwarmThinking(levelModel, SwarmThinkingTier.AUTO, SwarmPreset.GOD_MODE, false, role).thinkingLevel)
+            assertEquals(0, resolveSwarmThinking(budgetModel, SwarmThinkingTier.AUTO, SwarmPreset.GOD_MODE, false, role).thinkingBudget)
+        }
+        assertEquals("medium", resolveSwarmThinking(levelModel, SwarmThinkingTier.AUTO, SwarmPreset.GOD_MODE, false, SwarmAgentRole.WEB_SEARCHER).thinkingLevel)
+        assertEquals(2_048, resolveSwarmThinking(budgetModel, SwarmThinkingTier.AUTO, SwarmPreset.GOD_MODE, false, SwarmAgentRole.WEB_SEARCHER).thinkingBudget)
+        assertEquals("high", resolveSwarmThinking(levelModel, SwarmThinkingTier.HIGH, SwarmPreset.GOD_MODE, false, SwarmAgentRole.PLANNER).thinkingLevel)
+    }
+
+    @Test
+    fun outputBudgetReservesThinkingHeadroomAndKeepsThinkingStrictlyBelowOutputCap() {
+        val budgetModel = SwarmModelDescriptor(
+            id = "budget", displayName = "Budget", tokensPerMinute = 1, requestsPerDay = 1,
+            requestsPerMinute = 1, maxOutputTokens = 8_192, thinkingLevels = emptyList<String>(),
+            thinkingBudgetMin = 0, thinkingBudgetMax = 24_576
+        )
+        val webBudget = resolveSwarmOutputBudget(
+            SwarmAgentRole.WEB_SEARCHER, 8_192, ResolvedSwarmThinking(thinkingBudget = 6_144)
+        )
+        assertTrue(webBudget.maxOutputTokens > requireNotNull(webBudget.thinkingBudget))
+        assertTrue(webBudget.maxOutputTokens <= 8_192)
+        val tightBudget = resolveSwarmOutputBudget(
+            SwarmAgentRole.PLANNER, 2_048, ResolvedSwarmThinking(thinkingBudget = 6_144)
+        )
+        assertTrue(requireNotNull(tightBudget.thinkingBudget) < tightBudget.maxOutputTokens)
+        assertTrue(tightBudget.maxOutputTokens <= 2_048)
+        val levelBudget = resolveSwarmOutputBudget(
+            SwarmAgentRole.JUDGE, 65_536, ResolvedSwarmThinking(thinkingLevel = "xhigh")
+        )
+        assertTrue(levelBudget.maxOutputTokens > 4_096)
+        assertNull(levelBudget.thinkingBudget)
+        assertEquals(8_192, budgetModel.maxOutputTokens)
+    }
+
+    @Test
+    fun outputLengthTiersDepthOverridesAndRemainingPlanBudgetAreClamped() {
+        assertEquals(listOf(2_048, 4_096, 8_192, 16_384), listOf(
+            SwarmOutputLengthTier.COMPACT, SwarmOutputLengthTier.STANDARD,
+            SwarmOutputLengthTier.LONG, SwarmOutputLengthTier.MAX
+        ).map { workerMaxOutputTokensForRole(SwarmAgentRole.JUDGE, 16_384, it) })
+        assertEquals(listOf(900, 1_600, 3_200, 16_384), listOf(
+            SwarmOutputLengthTier.COMPACT, SwarmOutputLengthTier.STANDARD,
+            SwarmOutputLengthTier.LONG, SwarmOutputLengthTier.MAX
+        ).map { workerMaxOutputTokensForRole(SwarmAgentRole.WEB_SEARCHER, 16_384, it) })
+        assertEquals(1_000, workerMaxOutputTokensForRole(SwarmAgentRole.JUDGE, 1_000, SwarmOutputLengthTier.MAX))
+        assertEquals(4, computeAutoAngleCount(8, SwarmPreset.GOD_MODE, 6, overrideCount = 5))
+        assertEquals(4, computeTournamentContestantCount(8, SwarmPreset.GOD_MODE, 6, overrideCount = 4))
+        assertEquals(4, computeRemainingPlanAngleBudget(maxCallsPerRun = 6, reservedCallsSoFar = 1))
+        assertTrue(computeRemainingPlanAngleBudget(3, 99) in 1..3)
+        assertTrue(computeRemainingPlanAngleBudget(30, 0) in 1..6)
+    }
+
+    @Test
+    fun jsonExtractionSkipsBracketedProseAndPlannerUsesReachableFallbackPrompt() {
+        val block = requireNotNull(extractJsonBlock("Note [1]: {\"angles\":[{\"title\":\"Scope\",\"prompt\":\"Analyze scope\"}]}"))
+        assertTrue(block.startsWith("{\"angles\":"))
+        val tasks = parsePlannerSubTasks("{\"angles\":[{\"title\":\"Architecture\"}]}", "distributed locks", 3)
+        assertEquals(1, tasks.size)
+        assertEquals("Architecture", tasks.single().title)
+        assertTrue(tasks.single().prompt.contains("Architecture"))
+        assertTrue(tasks.single().prompt.contains("distributed locks"))
+        assertTrue(tasks.single().prompt.isNotBlank())
+    }
+
+    @Test
+    fun preferencesStoreRoundTripsNewConfigFieldsAndLoadsLegacyDefaults() {
+        val backing = mutableMapOf<String, String>()
+        val store = object : SwarmKeyValueStore {
+            override fun getString(key: String): String? = backing[key]
+            override fun putString(key: String, value: String) { backing[key] = value }
+        }
+        val preferences = SwarmPreferencesStore(store)
+        val config = SwarmConfig(
+            workerOutputLengthTier = SwarmOutputLengthTier.LONG,
+            judgeOutputLengthTier = SwarmOutputLengthTier.MAX,
+            deepResearchAngleCountOverride = 5,
+            deepResearchVerificationEnabled = false,
+            bestOfNContestantCountOverride = 4,
+            includeRecentChatContext = false
+        )
+        preferences.saveConfig(config)
+        val restored = preferences.loadConfig()
+        assertEquals(config.workerOutputLengthTier, restored.workerOutputLengthTier)
+        assertEquals(config.judgeOutputLengthTier, restored.judgeOutputLengthTier)
+        assertEquals(config.deepResearchAngleCountOverride, restored.deepResearchAngleCountOverride)
+        assertEquals(config.deepResearchVerificationEnabled, restored.deepResearchVerificationEnabled)
+        assertEquals(config.bestOfNContestantCountOverride, restored.bestOfNContestantCountOverride)
+        assertEquals(config.includeRecentChatContext, restored.includeRecentChatContext)
+
+        backing["swarm_config"] = "{}"
+        val legacy = preferences.loadConfig()
+        assertEquals(SwarmOutputLengthTier.AUTO, legacy.workerOutputLengthTier)
+        assertEquals(SwarmOutputLengthTier.AUTO, legacy.judgeOutputLengthTier)
+        assertNull(legacy.deepResearchAngleCountOverride)
+        assertTrue(legacy.deepResearchVerificationEnabled)
+        assertNull(legacy.bestOfNContestantCountOverride)
+        assertTrue(legacy.includeRecentChatContext)
+    }
+
 }

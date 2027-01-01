@@ -203,10 +203,29 @@ internal class ZunoSwarmEngine(
     }
 
     internal fun skipLane(laneId: String): Boolean {
+        val current = currentLane(laneId)
+        if (current != null && current.status in setOf(
+                SwarmLaneStatus.COMPLETED,
+                SwarmLaneStatus.FAILED,
+                SwarmLaneStatus.SKIPPED,
+                SwarmLaneStatus.FILTERED_SAFETY
+            )
+        ) {
+            return false
+        }
         skippedLaneIds.add(laneId)
-        val job = activeLaneJobs[laneId] ?: return false
-        job.cancel(CancellationException("Lane skipped by user"))
-        return true
+        val job = activeLaneJobs[laneId]
+        if (job != null) {
+            job.cancel(CancellationException("Lane skipped by user"))
+            if (current != null) {
+                updateLane(current.copy(status = SwarmLaneStatus.SKIPPED, errorNote = "Skipped by user"))
+            }
+            return true
+        } else if (current?.status == SwarmLaneStatus.QUEUED) {
+            updateLane(current.copy(status = SwarmLaneStatus.SKIPPED, errorNote = "Skipped by user"))
+            return true
+        }
+        return false
     }
 
     internal fun resetState() {
@@ -271,17 +290,26 @@ internal class ZunoSwarmEngine(
                 thinkingLevel = model.thinkingLevels.firstOrNull().orEmpty(),
                 maxOutputTokens = model.maxOutputTokens
             )
+        val isJudge = role == SwarmAgentRole.JUDGE
         val resolvedThinking = resolveSwarmThinking(
             model,
-            if (role == SwarmAgentRole.JUDGE) config.judgeThinkingTier else config.workerThinkingTier,
+            if (isJudge) config.judgeThinkingTier else config.workerThinkingTier,
             config.preset,
-            isJudge = role == SwarmAgentRole.JUDGE
+            isJudge = isJudge,
+            role = role
         )
-        val isJudge = role == SwarmAgentRole.JUDGE
+        val outputLengthTier = if (isJudge) config.judgeOutputLengthTier else config.workerOutputLengthTier
+        val outputBudget = resolveSwarmOutputBudget(
+            role = role,
+            modelMaxOutputTokens = model.maxOutputTokens,
+            resolvedThinking = resolvedThinking,
+            outputLengthTier = outputLengthTier,
+            thinkingBudgetMin = model.thinkingBudgetMin
+        )
         return base.copy(
             thinkingLevel = resolvedThinking.thinkingLevel ?: base.thinkingLevel,
-            thinkingBudget = resolvedThinking.thinkingBudget,
-            maxOutputTokens = workerMaxOutputTokensForRole(role, model.maxOutputTokens),
+            thinkingBudget = outputBudget.thinkingBudget,
+            maxOutputTokens = outputBudget.maxOutputTokens,
             temperature = if (capability?.supportsSampling == true) temperatureOverride ?: workerTemperatureForRole(role) else base.temperature,
             includeThoughts = false,
             systemInstruction = if (isJudge && model.supportsSystemInstruction) {
@@ -495,6 +523,9 @@ internal class ZunoSwarmEngine(
                                                 )
                                             )
                                             return@launch
+                                        }
+                                        if (result.text.isBlank()) {
+                                            throw IllegalStateException("Worker returned an empty response.")
                                         }
                                         val sources = result.grounding?.sources.orEmpty().map { source ->
                                             SwarmGroundingSource(
@@ -823,13 +854,15 @@ internal class ZunoSwarmEngine(
                         updateLane(lane)
                         while (true) {
                             try {
+                                var requestAcceptedForAttempt = false
                                 val result = gateway.generateDetailed(
                                     modelId = model.id,
                                     apiKey = apiKey,
                                     turns = listOf(GeminiTurn("user", prompt)),
                                     settings = settings,
                                     onRequestAccepted = {
-                                        if (!acceptedByServer) {
+                                        if (!requestAcceptedForAttempt) {
+                                            requestAcceptedForAttempt = true
                                             acceptedByServer = true
                                             gateway.recordRequest(acquired.account.id, model.id)
                                             acceptedCalls.incrementAndGet()
@@ -857,6 +890,7 @@ internal class ZunoSwarmEngine(
                                     updateLane(lane)
                                     return SwarmWorkerResult(laneId, "", status = SwarmLaneStatus.FILTERED_SAFETY)
                                 }
+                                if (result.text.isBlank()) throw IllegalStateException("Worker returned an empty response.")
                                 val sources = result.grounding?.sources.orEmpty().map { source ->
                                     SwarmGroundingSource(
                                         title = source.title,
@@ -939,6 +973,11 @@ internal class ZunoSwarmEngine(
     ): List<SwarmWorkerResult> {
         val parentRunJob = currentCoroutineContext().job
         val semaphore = Semaphore(concurrency.coerceAtLeast(1))
+        tasks.forEach { task ->
+            val initialStatus = if (task.id in skippedLaneIds) SwarmLaneStatus.SKIPPED else SwarmLaneStatus.QUEUED
+            val initialNote = if (initialStatus == SwarmLaneStatus.SKIPPED) "Skipped by user" else null
+            updateLane(SwarmLaneTrace(task.id, waveIndex, role, task.title, model.id, "", initialStatus, errorNote = initialNote))
+        }
         return supervisorScope {
             tasks.mapIndexed { index, task ->
                 async {
@@ -973,11 +1012,12 @@ internal class ZunoSwarmEngine(
                     if (!parentRunJob.isActive) {
                         currentCoroutineContext().ensureActive()
                     }
-                    if (laneId in skippedLaneIds) {
+                    val completedResult = laneResult?.takeIf { it.status == SwarmLaneStatus.COMPLETED && it.text.isNotBlank() }
+                    if (completedResult != null) {
+                        completedResult
+                    } else if (laneId in skippedLaneIds) {
                         val old = currentLane(laneId)
-                        updateLane((old ?: SwarmLaneTrace(
-                            laneId, waveIndex, role, task.title, model.id, "", SwarmLaneStatus.SKIPPED
-                        )).copy(status = SwarmLaneStatus.SKIPPED, errorNote = "Skipped by user"))
+                        updateLane((old ?: SwarmLaneTrace(laneId, waveIndex, role, task.title, model.id, "", SwarmLaneStatus.SKIPPED)).copy(status = SwarmLaneStatus.SKIPPED, errorNote = "Skipped by user"))
                         SwarmWorkerResult(laneId, "", status = SwarmLaneStatus.SKIPPED)
                     } else {
                         laneResult ?: SwarmWorkerResult(laneId, "", status = SwarmLaneStatus.FAILED)
@@ -1198,15 +1238,18 @@ internal class ZunoSwarmEngine(
                 rpmLimit = ModelCapabilityRegistry.find(workerModel.id)?.requestsPerMinute,
                 tpmLimit = ModelCapabilityRegistry.find(workerModel.id)?.tokensPerMinute
             )
-            val contextBrief = buildPlannerContextBrief(request.recentChatTurns)
+            val contextBrief = if (request.config.includeRecentChatContext) buildPlannerContextBrief(request.recentChatTurns) else ""
+            val targetAngleCount = computeAutoAngleCount(
+                readyKeysCount, request.config.preset, request.config.maxCallsPerRun,
+                overrideCount = request.config.deepResearchAngleCountOverride
+            )
             val plannedLaneCount = when (request.config.recipe) {
                 SwarmRecipe.BEST_OF_N -> computeTournamentContestantCount(
-                    readyKeysCount, request.config.preset, request.config.maxCallsPerRun
+                    readyKeysCount, request.config.preset, request.config.maxCallsPerRun,
+                    overrideCount = request.config.bestOfNContestantCountOverride
                 )
                 SwarmRecipe.WAR_ROOM -> 3
-                SwarmRecipe.DEEP_RESEARCH -> computeAutoAngleCount(
-                    readyKeysCount, request.config.preset, request.config.maxCallsPerRun
-                )
+                SwarmRecipe.DEEP_RESEARCH -> targetAngleCount
                 SwarmRecipe.CUSTOM_SQUAD -> activeCustomSquad?.let {
                     val count = it.members.size.coerceIn(MIN_CUSTOM_SQUAD_MEMBERS, MAX_CUSTOM_SQUAD_MEMBERS)
                     if (it.pattern == CustomSquadPattern.LEAD_AND_CRITICS) {
@@ -1260,34 +1303,40 @@ internal class ZunoSwarmEngine(
                     val planner = runPooledWorkerLane(
                         request, "planner", 1, SwarmAgentRole.PLANNER, "Research Planner",
                         workerModel,
-                        buildDeepResearchPlannerPrompt(
-                            request.query, contextBrief,
-                            computeAutoAngleCount(readyKeysCount, request.config.preset, request.config.maxCallsPerRun)
-                        ),
+                        buildDeepResearchPlannerPrompt(request.query, contextBrief, targetAngleCount),
                         wantJson = true,
                         featureFlags = ChatFeatureFlags(),
                         effectiveSafetySettings = effectiveSafetySettings,
                         chatSystemInstruction = request.chatSystemInstruction
                     )
-                    val angleCount = computeAutoAngleCount(
-                        readyKeysCount, request.config.preset, request.config.maxCallsPerRun
-                    )
-                    var tasks = parsePlannerSubTasks(planner.text, request.query, angleCount)
+                    var tasks = parsePlannerSubTasks(planner.text, request.query, targetAngleCount)
                     if (request.config.requirePlanApproval) {
+                        val remainingPlanBudget = computeRemainingPlanAngleBudget(
+                            request.config.maxCallsPerRun, reservedCalls.get()
+                        )
+                        val usedPlannerFallback = planner.status != SwarmLaneStatus.COMPLETED
                         val gate = CompletableDeferred<List<SwarmSubTask>?>()
                         pendingPlanApproval.set(gate)
                         updateState {
                             it.copy(
                                 phase = SwarmExecutionPhase.AWAITING_PLAN_APPROVAL,
                                 statusLabel = "Review & approve analysis plan",
-                                pendingPlanAngles = tasks
+                                pendingPlanAngles = tasks,
+                                pendingPlanMaxAngles = remainingPlanBudget,
+                                pendingPlanUsedFallback = usedPlannerFallback
                             )
                         }
                         val approved = try {
                             gate.await()
                         } finally {
                             pendingPlanApproval.compareAndSet(gate, null)
-                            updateState { it.copy(pendingPlanAngles = emptyList()) }
+                            updateState {
+                                it.copy(
+                                    pendingPlanAngles = emptyList(),
+                                    pendingPlanMaxAngles = 6,
+                                    pendingPlanUsedFallback = false
+                                )
+                            }
                         }
                         if (approved == null || approved.isEmpty()) throw SwarmPlanCancelledException()
                         tasks = approved
@@ -1315,15 +1364,12 @@ internal class ZunoSwarmEngine(
                             val title = tasks.firstOrNull { it.id == result.laneId }?.title ?: result.laneId
                             result.text.takeIf { it.isNotBlank() }?.let { title to it }
                         }
-                    searchResults.filter { it.status != SwarmLaneStatus.COMPLETED }.forEach {
-                        failedNotes += "${it.laneId}: ${currentLane(it.laneId)?.errorNote ?: it.status.name}"
-                    }
                     if (!canProceedWithPartialSynthesis(workerOutputs.size, tasks.size)) {
                         throw IllegalStateException("No analysis lane completed successfully; there are no findings to synthesize.")
                     }
                     partialSynthesis = searchResults.any { it.status != SwarmLaneStatus.COMPLETED }
 
-                    if (reservedCalls.get() < request.config.maxCallsPerRun - 1) {
+                    if (request.config.deepResearchVerificationEnabled && reservedCalls.get() < request.config.maxCallsPerRun - 1) {
                         updateState { it.copy(phase = SwarmExecutionPhase.DETECTING_GAPS, statusLabel = "Checking analysis gaps") }
                         val gap = runPooledWorkerLane(
                             request, "gap_detector", 3, SwarmAgentRole.GAP_DETECTOR, "Gap Detector",
@@ -1362,9 +1408,6 @@ internal class ZunoSwarmEngine(
                                     val title = followUps.firstOrNull { it.id == result.laneId }?.title ?: result.laneId
                                     result.text.takeIf { it.isNotBlank() }?.let { title to it }
                                 }
-                            verifierResults.filter { it.status != SwarmLaneStatus.COMPLETED }.forEach {
-                                failedNotes += "${it.laneId}: ${currentLane(it.laneId)?.errorNote ?: it.status.name}"
-                            }
                             if (verifierResults.any { it.status != SwarmLaneStatus.COMPLETED }) partialSynthesis = true
                         }
                     } else {
@@ -1557,7 +1600,8 @@ internal class ZunoSwarmEngine(
 
                 SwarmRecipe.BEST_OF_N -> {
                     val contestantCount = computeTournamentContestantCount(
-                        readyKeysCount, request.config.preset, request.config.maxCallsPerRun
+                        readyKeysCount, request.config.preset, request.config.maxCallsPerRun,
+                        overrideCount = request.config.bestOfNContestantCountOverride
                     )
                     val profiles = tournamentContestantProfiles(contestantCount)
                     updateState {
@@ -1591,9 +1635,6 @@ internal class ZunoSwarmEngine(
                             val title = contestants.firstOrNull { it.id == result.laneId }?.title ?: result.laneId
                             result.text.takeIf { it.isNotBlank() }?.let { title to it }
                         }
-                    results.filter { it.status != SwarmLaneStatus.COMPLETED }.forEach {
-                        failedNotes += "${it.laneId}: ${currentLane(it.laneId)?.errorNote ?: it.status.name}"
-                    }
                     partialSynthesis = results.any { it.status != SwarmLaneStatus.COMPLETED }
                     if (contestantOutputs.isEmpty()) {
                         throw IllegalStateException("No Best-of-N contestant completed successfully; there are no solutions to judge.")
@@ -1629,9 +1670,6 @@ internal class ZunoSwarmEngine(
                             val title = critics.firstOrNull { it.id == result.laneId }?.title ?: result.laneId
                             result.text.takeIf { it.isNotBlank() }?.let { title to it }
                         }
-                    criticResults.filter { it.status != SwarmLaneStatus.COMPLETED }.forEach {
-                        failedNotes += "${it.laneId}: ${currentLane(it.laneId)?.errorNote ?: it.status.name}"
-                    }
                     partialSynthesis = criticResults.any { it.status != SwarmLaneStatus.COMPLETED }
                 }
 
@@ -1709,7 +1747,6 @@ internal class ZunoSwarmEngine(
                             if (leadResult.status == SwarmLaneStatus.COMPLETED && leadResult.text.isNotBlank()) {
                                 customSquadLeadOutput = lead.name to leadResult.text
                             } else {
-                                failedNotes += "squad-lead: ${currentLane("squad-lead")?.errorNote ?: leadResult.status.name}"
                                 partialSynthesis = true
                             }
 
@@ -1779,19 +1816,29 @@ internal class ZunoSwarmEngine(
             }
             val verifiedSources = deduplicateAndNumberSources(groundingSnapshot())
             updateState { it.copy(verifiedSources = verifiedSources) }
-            val failedLaneNotes = failedNotes + _state.value.lanes
-                .filter { it.status == SwarmLaneStatus.FAILED || it.status == SwarmLaneStatus.SKIPPED || it.status == SwarmLaneStatus.FILTERED_SAFETY }
-                .map { "${it.title}: ${it.errorNote ?: it.status.name}" }
+            val hasPlannerFallbackNote = failedNotes.any { it.startsWith("Planner ") }
+            val hasGapFallbackNote = failedNotes.any { it.startsWith("Gap analysis ") }
+            val laneFailureNotes = _state.value.lanes.distinctBy { it.laneId }
+                .filter { lane ->
+                    (lane.status == SwarmLaneStatus.FAILED || lane.status == SwarmLaneStatus.SKIPPED ||
+                        lane.status == SwarmLaneStatus.FILTERED_SAFETY) &&
+                        !(hasPlannerFallbackNote && lane.role == SwarmAgentRole.PLANNER) &&
+                        !(hasGapFallbackNote && lane.role == SwarmAgentRole.GAP_DETECTOR)
+                }
+                .map { "${it.title}:${it.errorNote ?: it.status.name}" }
+            val failedLaneNotes = (failedNotes + laneFailureNotes).distinct()
             val judgePrompt = when (request.config.recipe) {
                 SwarmRecipe.MAP_REDUCE -> error("Map-Reduce returns after its dedicated streaming Judge pipeline.")
                 SwarmRecipe.DEEP_RESEARCH -> buildDeepResearchJudgePrompt(
-                    request.query, workerOutputs, verifierOutputs, verifiedSources, failedLaneNotes.distinct()
+                    request.query, workerOutputs, verifierOutputs, verifiedSources, failedLaneNotes,
+                    contextBrief = contextBrief
                 )
                 SwarmRecipe.WAR_ROOM -> buildWarRoomJudgePrompt(
-                    request.query, architectOutput, workerOutputs, failedLaneNotes.distinct()
+                    request.query, architectOutput, workerOutputs, failedLaneNotes,
+                    contextBrief = contextBrief
                 )
                 SwarmRecipe.BEST_OF_N -> buildBestOfNJudgePrompt(
-                    request.query, contextBrief, contestantOutputs, failedLaneNotes.distinct()
+                    request.query, contextBrief, contestantOutputs, failedLaneNotes
                 )
                 SwarmRecipe.CUSTOM_SQUAD -> buildCustomSquadJudgePrompt(
                     request.query,
@@ -1799,7 +1846,7 @@ internal class ZunoSwarmEngine(
                     activeCustomSquad ?: builtInCustomSquads().first(),
                     customSquadLeadOutput,
                     customSquadMemberOutputs,
-                    failedLaneNotes.distinct()
+                    failedLaneNotes
                 )
             }
             val (finalText, judgeGrounding) = runPooledStreamingJudge(
@@ -1837,7 +1884,8 @@ internal class ZunoSwarmEngine(
                 lanes = _state.value.lanes,
                 verifiedSources = finalSources,
                 customSquadName = activeCustomSquad?.name,
-                documentSummaryLabel = formatAgentDocumentSummaryLabel(request.attachedDocuments)
+                documentSummaryLabel = formatAgentDocumentSummaryLabel(request.attachedDocuments),
+                hedgedWinCount = hedgedWins.get()
             )
             val groundingMetadata = finalSources.takeIf { it.isNotEmpty() }?.let { sources ->
                 GeminiGroundingMetadata(
