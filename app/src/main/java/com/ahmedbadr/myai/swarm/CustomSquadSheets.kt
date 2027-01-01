@@ -253,7 +253,7 @@ private fun CustomSquadCard(
                 Text(
                     squad.description, style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
-                    overflow = TextOverflow.Ellipsis, textDirection = TextDirection.Content
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Text(
