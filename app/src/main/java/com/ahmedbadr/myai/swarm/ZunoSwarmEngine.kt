@@ -1308,6 +1308,10 @@ internal class ZunoSwarmEngine(
                     )
                     var tasks = parsePlannerSubTasks(planner.text, request.query, targetAngleCount)
                     if (request.config.requirePlanApproval) {
+                        val remainingPlanBudget = computeRemainingPlanAngleBudget(
+                            request.config.maxCallsPerRun, reservedCalls.get()
+                        )
+                        val usedPlannerFallback = planner.status != SwarmLaneStatus.COMPLETED
                         val gate = CompletableDeferred<List<SwarmSubTask>?>()
                         pendingPlanApproval.set(gate)
                         updateState {
@@ -1319,10 +1323,6 @@ internal class ZunoSwarmEngine(
                                 pendingPlanUsedFallback = usedPlannerFallback
                             )
                         }
-                        val remainingPlanBudget = computeRemainingPlanAngleBudget(
-                            request.config.maxCallsPerRun, reservedCalls.get()
-                        )
-                        val usedPlannerFallback = planner.status != SwarmLaneStatus.COMPLETED
                         val approved = try {
                             gate.await()
                         } finally {
