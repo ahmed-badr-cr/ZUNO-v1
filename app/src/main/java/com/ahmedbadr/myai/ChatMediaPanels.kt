@@ -1,19 +1,28 @@
 package com.ahmedbadr.myai
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
@@ -29,7 +38,6 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,23 +46,38 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.ahmedbadr.myai.ui.components.ZunoPrimaryButton
-import com.ahmedbadr.myai.ui.components.ZunoDestructiveButton
 import com.ahmedbadr.myai.gemini.GeminiAudioUnderstandingClient
-import com.ahmedbadr.myai.gemini.GeminiImageAttachmentStore
 import com.ahmedbadr.myai.gemini.GeminiDocumentAttachmentStore
+import com.ahmedbadr.myai.gemini.GeminiImageAttachmentStore
 import com.ahmedbadr.myai.gemini.ModelCapability
 import com.ahmedbadr.myai.gemini.StoredGeminiDocument
 import com.ahmedbadr.myai.gemini.StoredGeminiImage
 import com.ahmedbadr.myai.gemini.VoiceStatus
+import com.ahmedbadr.myai.ui.components.ZunoCard
+import com.ahmedbadr.myai.ui.components.ZunoDestructiveButton
+import com.ahmedbadr.myai.ui.components.ZunoPrimaryButton
+import com.ahmedbadr.myai.ui.components.ZunoTonalButton
+import com.ahmedbadr.myai.ui.theme.ZunoDesignTokens
+
+internal fun formatAudioInstructionCounter(length: Int, maxChars: Int = GeminiAudioUnderstandingClient.MAX_INSTRUCTION_CHARS): String {
+    val safeLength = length.coerceAtLeast(0)
+    val safeMax = maxChars.coerceAtLeast(1)
+    return "$safeLength/$safeMax"
+}
 
 internal fun appendLiveTranscript(current: String, next: String): String {
     if (next.isBlank()) return current
@@ -78,22 +101,20 @@ private fun ZunoPanelCard(
     highlighted: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Surface(
+    val borderColor by animateColorAsState(
+        targetValue = if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+        else ZunoDesignTokens.SubtleBorder,
+        animationSpec = tween(180),
+        label = "zunoPanelCardBorder"
+    )
+    ZunoCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(
-            1.dp,
-            if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-        )
-    ) {
-        Column(
-            Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            content = content
-        )
-    }
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        borderColor = borderColor,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+        verticalSpacing = 8.dp,
+        content = content
+    )
 }
 
 @Composable
@@ -102,6 +123,7 @@ internal fun SelectedImagesPanel(
     imageStore: GeminiImageAttachmentStore,
     onRemoveImage: (Int, StoredGeminiImage) -> Unit
 ) {
+    var previewImage by remember { mutableStateOf<StoredGeminiImage?>(null) }
     if (selectedImages.isNotEmpty()) {
         ZunoPanelCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -109,25 +131,66 @@ internal fun SelectedImagesPanel(
                 Spacer(Modifier.width(8.dp))
                 Text("Images to send (${selectedImages.size})", style = MaterialTheme.typography.titleSmall)
             }
-            selectedImages.forEachIndexed { index, image ->
+            val scrollState = rememberScrollState()
+            val fadeColor = MaterialTheme.colorScheme.surfaceContainerLow
+            Box(Modifier.fillMaxWidth()) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(scrollState),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    ImageAttachmentThumbnail(image, imageStore, size = 56.dp, cornerRadius = 10.dp)
-                    Column(Modifier.weight(1f)) {
-                        Text(image.displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(formatBytes(image.sizeBytes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    selectedImages.forEachIndexed { index, image ->
+                        Box(modifier = Modifier.size(width = 76.dp, height = 76.dp)) {
+                            Surface(
+                                onClick = { previewImage = image },
+                                modifier = Modifier.fillMaxSize(),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)
+                            ) {
+                                ImageAttachmentThumbnail(image, imageStore, size = 76.dp, cornerRadius = 14.dp)
+                            }
+                            Surface(
+                                modifier = Modifier.align(Alignment.BottomStart).padding(4.dp),
+                                shape = ZunoDesignTokens.PillShape,
+                                color = Color.Black.copy(alpha = 0.68f)
+                            ) {
+                                Text(
+                                    formatBytes(image.sizeBytes),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            }
+                            IconButton(
+                                onClick = { onRemoveImage(index, image) },
+                                modifier = Modifier.align(Alignment.TopEnd).minimumInteractiveComponentSize().size(38.dp)
+                            ) {
+                                Surface(
+                                    modifier = Modifier.size(22.dp),
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.68f)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Remove image", modifier = Modifier.size(14.dp), tint = Color.White)
+                                    }
+                                }
+                            }
+                        }
                     }
-                    IconButton(
-                        modifier = Modifier.size(34.dp),
-                        onClick = { onRemoveImage(index, image) }
-                    ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Remove image", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                }
+                if (scrollState.canScrollBackward) {
+                    Box(Modifier.align(Alignment.CenterStart).width(16.dp).fillMaxHeight()
+                        .background(Brush.horizontalGradient(listOf(fadeColor, Color.Transparent))))
+                }
+                if (scrollState.canScrollForward) {
+                    Box(Modifier.align(Alignment.CenterEnd).width(16.dp).fillMaxHeight()
+                        .background(Brush.horizontalGradient(listOf(Color.Transparent, fadeColor))))
                 }
             }
         }
+    }
+    previewImage?.let { preview ->
+        ImageAttachmentLightboxDialog(image = preview, imageStore = imageStore, onDismiss = { previewImage = null })
     }
 }
 
@@ -152,9 +215,10 @@ internal fun SelectedDocumentsPanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        modifier = Modifier.width(44.dp).size(width = 44.dp, height = 36.dp),
+                        modifier = Modifier.size(width = 44.dp, height = 36.dp),
                         shape = RoundedCornerShape(10.dp),
-                        color = if (supported) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer
+                        color = if (supported) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                        border = if (supported) null else BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
@@ -166,7 +230,7 @@ internal fun SelectedDocumentsPanel(
                     }
                     Column(Modifier.weight(1f)) {
                         Text(doc.displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(formatBytes(doc.sizeBytes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(formatBytes(doc.sizeBytes), style = MaterialTheme.typography.bodySmall.tabularNums(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (!supported) {
                             Text(
                                 "Not supported by ${capability.displayName} — switch model or remove",
@@ -176,7 +240,7 @@ internal fun SelectedDocumentsPanel(
                         }
                     }
                     IconButton(
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.minimumInteractiveComponentSize().size(40.dp),
                         onClick = { onRemoveDocument(index, doc) }
                     ) {
                         Icon(Icons.Rounded.Close, contentDescription = "Remove document", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -228,7 +292,7 @@ internal fun SelectedAudioPanel(
                     )
                 }
                 IconButton(
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.minimumInteractiveComponentSize().size(40.dp),
                     enabled = !audioBusy,
                     onClick = onRemoveAudio
                 ) {
@@ -243,7 +307,19 @@ internal fun SelectedAudioPanel(
                 shape = RoundedCornerShape(14.dp),
                 colors = zunoOutlinedTextFieldColors(),
                 label = { Text("What should ZUNO do with this audio?") },
-                supportingText = { Text("Ask a question, request a summary, translation, or key points.") },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
+                supportingText = {
+                    if (audioInstruction.isNotEmpty()) {
+                        Text(
+                            formatAudioInstructionCounter(audioInstruction.length, GeminiAudioUnderstandingClient.MAX_INSTRUCTION_CHARS),
+                            modifier = Modifier.fillMaxWidth(),
+                            style = MaterialTheme.typography.labelSmall.tabularNums(),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.End
+                        )
+                    } else {
+                        Text("Ask a question, request a summary, translation, or key points.")
+                    }
+                },
                 maxLines = 3
             )
             if (audioBusy) {
@@ -259,18 +335,12 @@ internal fun SelectedAudioPanel(
                     enabled = hasSelectedAccount && !audioBusy && !isSending && !hasLiveVoiceSession && !isLiveVoiceConnecting,
                     onClick = onTranscribe
                 )
-                FilledTonalButton(
+                ZunoTonalButton(
+                    text = "Analyze audio",
+                    icon = Icons.Rounded.AutoAwesome,
                     enabled = hasSelectedAccount && !audioBusy && !isSending && !hasLiveVoiceSession && !isLiveVoiceConnecting && audioInstruction.isNotBlank(),
-                    onClick = onAnalyze,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Analyze audio")
-                }
+                    onClick = onAnalyze
+                )
             }
         }
     } else if (audioBusy) {
@@ -290,23 +360,29 @@ internal fun SelectedAudioPanel(
                 Text("Audio analysis", style = MaterialTheme.typography.titleSmall)
             }
             Surface(
+                modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)
             ) {
-                Text(
-                    result,
-                    modifier = Modifier.padding(10.dp),
-                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-                    maxLines = 24
-                )
+                Box(Modifier.fillMaxWidth().heightIn(max = 220.dp)
+                    .verticalScroll(rememberScrollState()).padding(10.dp)) {
+                    SelectionContainer {
+                        Text(
+                            result,
+                            style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = !isSending, onClick = { onAddAnalysisToChat(result) }) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Add to chat")
-                }
+                ZunoPrimaryButton(
+                    text = "Add to chat",
+                    icon = Icons.Rounded.Add,
+                    enabled = !isSending,
+                    onClick = { onAddAnalysisToChat(result) }
+                )
                 TextButton(onClick = onDiscardAnalysis, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
                     Text("Discard")
                 }
