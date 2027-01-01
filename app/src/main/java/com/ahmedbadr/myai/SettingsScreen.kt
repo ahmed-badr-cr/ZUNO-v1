@@ -14,6 +14,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextDirection
 import com.ahmedbadr.myai.ui.components.ZunoIconButton
+import com.ahmedbadr.myai.ui.components.ZunoTonalIconButton
 import com.ahmedbadr.myai.ui.components.ZunoSecondaryButton
 
 import androidx.compose.animation.AnimatedVisibility
@@ -72,6 +73,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -79,6 +81,7 @@ import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -653,7 +656,7 @@ internal fun SettingsScreen(
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(
@@ -690,21 +693,28 @@ internal fun SettingsScreen(
                 Box(Modifier.weight(1f)) {
                     SettingDropdown("Read-aloud voice (TTS)", GeminiTtsClient.resolveVoice(ttsVoice), GeminiTtsClient.VOICE_OPTIONS, onTtsVoiceChange)
                 }
-                androidx.compose.material3.IconButton(
-                    modifier = Modifier.size(40.dp),
-                    enabled = isTtsPreviewPlaying || (canPreviewTtsVoice && !isTtsPreviewLoading),
-                    onClick = onToggleTtsVoicePreview
-                ) {
+                val ttsPreviewAccent by animateColorAsState(
+                    targetValue = if (isTtsPreviewPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(160),
+                    label = "ttsPreviewAccent"
+                )
+                Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                    ZunoTonalIconButton(
+                        modifier = Modifier,
+                        enabled = isTtsPreviewPlaying || (canPreviewTtsVoice && !isTtsPreviewLoading),
+                        onClick = onToggleTtsVoicePreview,
+                        icon = if (isTtsPreviewPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isTtsPreviewPlaying) "Stop voice preview" else "Preview voice",
+                        accentColor = ttsPreviewAccent,
+                        size = 42.dp,
+                        iconSize = 20.dp
+                    )
                     if (isTtsPreviewLoading) androidx.compose.material3.CircularProgressIndicator(
                         modifier = Modifier.size(18.dp), strokeWidth = 2.dp
-                    ) else Icon(if (isTtsPreviewPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isTtsPreviewPlaying) "Stop voice preview" else "Preview voice",
-                        modifier = Modifier.size(20.dp))
+                    )
                 }
             }
-            ttsPreviewError?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            }
+            ttsPreviewError?.takeIf { it.isNotBlank() }?.let { SettingsInlineErrorBanner(it) }
             Text(
                 "Used when reading assistant replies aloud (${GeminiTtsClient.MODEL_ID}).",
                 style = MaterialTheme.typography.bodySmall,
@@ -717,16 +727,13 @@ internal fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (privacyNoticesSuppressed) {
-                OutlinedButton(
+                ZunoSecondaryButton(
+                    text = "Restore privacy notices",
                     modifier = Modifier.fillMaxWidth(),
+                    enabled = !isBusy,
                     onClick = onRestorePrivacyNotices,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Restore privacy notices")
-                }
+                    icon = Icons.Rounded.RestartAlt
+                )
             }
         }
 
@@ -738,7 +745,7 @@ internal fun SettingsScreen(
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(
@@ -776,7 +783,7 @@ internal fun SettingsScreen(
             ) {
                 CONTEXT_WORKING_CEILING_OPTIONS.forEach { ceiling ->
                     ZunoSelectablePill(
-                        label = "${ceiling / 1_000}K",
+                        label = formatWorkingCeilingLabel(ceiling),
                         selected = contextWorkingCeiling == ceiling,
                         onClick = { onContextWorkingCeilingChange(ceiling) },
                         modifier = Modifier.weight(1f)
@@ -811,12 +818,13 @@ internal fun SettingsScreen(
             }
         }
         AnimatedVisibility(visible = hasUnsavedModelChanges) {
-            Surface(Modifier.fillMaxWidth().padding(top = 8.dp), shape = MaterialTheme.shapes.medium,
+            Surface(Modifier.fillMaxWidth().navigationBarsPadding().padding(top = 8.dp, bottom = 10.dp), shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)), shadowElevation = 6.dp) {
+                border = BorderStroke(1.dp, ZunoDesignTokens.StatusWarning.copy(alpha = 0.45f)), shadowElevation = 6.dp) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(ZunoDesignTokens.StatusWarning))
                         Icon(Icons.Rounded.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                         Text("Unsaved model changes", style = MaterialTheme.typography.labelMedium)
                     }
@@ -827,6 +835,30 @@ internal fun SettingsScreen(
                         }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 7.dp))
                 }
             }
+        }
+    }
+}
+
+internal fun formatWorkingCeilingLabel(ceilingTokens: Int): String {
+    val safeK = (ceilingTokens.coerceAtLeast(1_000)) / 1_000
+    return "${safeK}K"
+}
+
+@Composable
+private fun SettingsInlineErrorBanner(message: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+            Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
     }
 }
@@ -853,6 +885,7 @@ internal fun AddApiAccountDialog(
                     value = label,
                     modifier = Modifier.fillMaxWidth(),
                     onValueChange = { label = it },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
                     label = { Text("Account name") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -862,6 +895,7 @@ internal fun AddApiAccountDialog(
                     value = project,
                     modifier = Modifier.fillMaxWidth(),
                     onValueChange = { project = it },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
                     label = { Text("Project name") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -888,7 +922,7 @@ internal fun AddApiAccountDialog(
                     shape = RoundedCornerShape(14.dp),
                     colors = zunoOutlinedTextFieldColors()
                 )
-                errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                errorMessage?.takeIf { it.isNotBlank() }?.let { SettingsInlineErrorBanner(it) }
             }
         },
         confirmButton = {
@@ -947,7 +981,7 @@ internal fun UpdateApiKeyDialog(
                     shape = RoundedCornerShape(14.dp),
                     colors = zunoOutlinedTextFieldColors()
                 )
-                errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                errorMessage?.takeIf { it.isNotBlank() }?.let { SettingsInlineErrorBanner(it) }
             }
         },
         confirmButton = {
@@ -993,29 +1027,7 @@ private fun PoolSummaryPill(label: String, count: Int, accentColor: Color) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.Medium)
-            Text(count.toString(), style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.Bold)
+            Text(count.toString(), style = MaterialTheme.typography.labelSmall.tabularNums(), color = accentColor, fontWeight = FontWeight.Bold)
         }
     }
 }
-
-@Composable
-private fun PoolFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        modifier = Modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(50),
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            1.dp,
-            if (selected) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-        )
-    ) {
-        Text(
-            label,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
