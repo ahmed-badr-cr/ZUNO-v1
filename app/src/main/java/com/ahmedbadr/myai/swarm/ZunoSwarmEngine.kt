@@ -203,10 +203,26 @@ internal class ZunoSwarmEngine(
     }
 
     internal fun skipLane(laneId: String): Boolean {
+        val current = currentLane(laneId)
+        if (current != null && current.status in setOf(
+                SwarmLaneStatus.COMPLETED,
+                SwarmLaneStatus.FAILED,
+                SwarmLaneStatus.SKIPPED,
+                SwarmLaneStatus.FILTERED_SAFETY
+            )
+        ) {
+            return false
+        }
         skippedLaneIds.add(laneId)
-        val job = activeLaneJobs[laneId] ?: return false
-        job.cancel(CancellationException("Lane skipped by user"))
-        return true
+        val job = activeLaneJobs[laneId]
+        if (job != null) {
+            job.cancel(CancellationException("Lane skipped by user"))
+            return true
+        } else if (current?.status == SwarmLaneStatus.QUEUED) {
+            updateLane(current.copy(status = SwarmLaneStatus.SKIPPED, errorNote = "Skipped by user"))
+            return true
+        }
+        return false
     }
 
     internal fun resetState() {
@@ -271,17 +287,26 @@ internal class ZunoSwarmEngine(
                 thinkingLevel = model.thinkingLevels.firstOrNull().orEmpty(),
                 maxOutputTokens = model.maxOutputTokens
             )
+        val isJudge = role == SwarmAgentRole.JUDGE
         val resolvedThinking = resolveSwarmThinking(
             model,
-            if (role == SwarmAgentRole.JUDGE) config.judgeThinkingTier else config.workerThinkingTier,
+            if (isJudge) config.judgeThinkingTier else config.workerThinkingTier,
             config.preset,
-            isJudge = role == SwarmAgentRole.JUDGE
+            isJudge = isJudge,
+            role = role
         )
-        val isJudge = role == SwarmAgentRole.JUDGE
+        val outputLengthTier = if (isJudge) config.judgeOutputLengthTier else config.workerOutputLengthTier
+        val outputBudget = resolveSwarmOutputBudget(
+            role = role,
+            modelMaxOutputTokens = model.maxOutputTokens,
+            resolvedThinking = resolvedThinking,
+            outputLengthTier = outputLengthTier,
+            thinkingBudgetMin = model.thinkingBudgetMin
+        )
         return base.copy(
             thinkingLevel = resolvedThinking.thinkingLevel ?: base.thinkingLevel,
-            thinkingBudget = resolvedThinking.thinkingBudget,
-            maxOutputTokens = workerMaxOutputTokensForRole(role, model.maxOutputTokens),
+            thinkingBudget = outputBudget.thinkingBudget,
+            maxOutputTokens = outputBudget.maxOutputTokens,
             temperature = if (capability?.supportsSampling == true) temperatureOverride ?: workerTemperatureForRole(role) else base.temperature,
             includeThoughts = false,
             systemInstruction = if (isJudge && model.supportsSystemInstruction) {
@@ -495,6 +520,9 @@ internal class ZunoSwarmEngine(
                                                 )
                                             )
                                             return@launch
+                                        }
+                                        if (result.text.isBlank()) {
+                                            throw IllegalStateException("Worker returned an empty response.")
                                         }
                                         val sources = result.grounding?.sources.orEmpty().map { source ->
                                             SwarmGroundingSource(
