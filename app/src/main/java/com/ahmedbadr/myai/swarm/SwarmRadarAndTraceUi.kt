@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -58,6 +59,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
@@ -482,12 +484,17 @@ private fun SwarmLiveLaneCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SwarmPartialFindingsBanner(
     partialMarkdown: String,
     onSavePartial: () -> Unit,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subtitle: String = "Swarm stopped early · Save the work completed so far",
+    onRetrySwarm: (() -> Unit)? = null,
+    retryEnabled: Boolean = true,
+    retryDisabledHint: String? = null
 ) {
     val previewText = partialMarkdown
         .lineSequence()
@@ -506,7 +513,7 @@ internal fun SwarmPartialFindingsBanner(
             ZunoSectionHeader(
                 icon = Icons.Rounded.WarningAmber,
                 title = "Partial findings ready",
-                subtitle = "Swarm stopped early · Save the work completed so far",
+                subtitle = subtitle,
                 iconTint = ZunoDesignTokens.StatusWarning,
                 iconContainerColor = ZunoDesignTokens.StatusWarningContainer
             )
@@ -517,12 +524,99 @@ internal fun SwarmPartialFindingsBanner(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+            if (onRetrySwarm != null && !retryEnabled && !retryDisabledHint.isNullOrBlank()) {
+                Text(
+                    retryDisabledHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 ZunoSecondaryButton(text = "Dismiss", onClick = onDismiss)
-                ZunoPrimaryButton(text = "Save Partial", onClick = onSavePartial)
+                if (onRetrySwarm != null) {
+                    ZunoSecondaryButton(text = "Save Partial", onClick = onSavePartial)
+                    ZunoPrimaryButton(text = "Retry Swarm", enabled = retryEnabled, onClick = onRetrySwarm)
+                } else {
+                    ZunoPrimaryButton(text = "Save Partial", onClick = onSavePartial)
+                }
             }
         }
     }
+}
+
+@Composable
+internal fun SwarmRegenerateChoiceDialog(
+    trace: SwarmRunTrace,
+    swarmReadyKeysCount: Int,
+    canRegenerateInChat: Boolean,
+    onRegenerateWithSwarm: () -> Unit,
+    onRegenerateInChat: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isMapReduce = trace.recipe == SwarmRecipe.MAP_REDUCE
+    val canRunSwarm = !isMapReduce && swarmReadyKeysCount > 0
+    val recipeLabel = when (trace.recipe) {
+        SwarmRecipe.DEEP_RESEARCH -> "Deep Analysis"
+        SwarmRecipe.WAR_ROOM -> "War Room"
+        SwarmRecipe.BEST_OF_N -> "Best-of-N"
+        SwarmRecipe.CUSTOM_SQUAD -> "Custom Squad"
+        SwarmRecipe.MAP_REDUCE -> "Map-Reduce"
+    }
+    val presetLabel = when (trace.preset) {
+        SwarmPreset.TURBO -> "Turbo"
+        SwarmPreset.BALANCED -> "Balanced"
+        SwarmPreset.GOD_MODE -> "God Mode"
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Regenerate Agent Swarm reply") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    buildString {
+                        append("This reply was created by Agent Swarm · $recipeLabel · $presetLabel.")
+                        trace.customSquadName?.trim()?.takeIf { it.isNotBlank() }?.let {
+                            append(" Squad: $it.")
+                        }
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                if (isMapReduce) {
+                    Text(
+                        "Original Map-Reduce documents are no longer staged. Re-attach your documents in Agent mode to re-run Map-Reduce, or explicitly choose Regenerate in Chat below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                } else if (swarmReadyKeysCount <= 0) {
+                    Text(
+                        "No ready Gemini API keys are available for Agent Swarm right now. Add or enable a key, or choose Regenerate in Chat below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                ZunoPrimaryButton(
+                    text = "Regenerate with Agent Swarm",
+                    enabled = canRunSwarm,
+                    onClick = onRegenerateWithSwarm,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ZunoSecondaryButton(
+                    text = "Regenerate in Chat",
+                    enabled = canRegenerateInChat,
+                    onClick = onRegenerateInChat,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
