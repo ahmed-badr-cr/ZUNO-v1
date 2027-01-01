@@ -69,13 +69,15 @@ Return concise findings in the same language as the question. State what is veri
 
 internal fun buildDeepResearchJudgePrompt(
     query: String, workerOutputs: List<Pair<String, String>>, verifierOutputs: List<Pair<String, String>>,
-    verifiedSources: List<SwarmNumberedSource>, failedLaneNotes: List<String> = emptyList()
+    verifiedSources: List<SwarmNumberedSource>, failedLaneNotes: List<String> = emptyList(),
+    contextBrief: String = ""
 ): String = buildString {
     appendLine("Write a thorough, well-structured final report in the user's language. Synthesize findings and verification; reconcile contradictions.")
     appendLine("Cite ONLY numbered [1], [2] markers present in the Verified Sources list. Never invent citations or URLs.")
     appendLine("Include a brief confidence and limitations note.")
     if (failedLaneNotes.isNotEmpty()) { appendLine("Explicitly mention uncovered angles from failed lanes:"); failedLaneNotes.forEach { appendLine("- $it") } }
     appendLine(); appendLine("QUESTION:"); appendLine(query)
+    if (contextBrief.isNotBlank()) { appendLine(); appendLine("CONTEXT:"); appendLine(contextBrief.trim()) }
     appendLine(); appendLine("WORKER FINDINGS:")
     workerOutputs.forEach { (title, output) -> appendLine("### $title"); appendLine(output) }
     appendLine(); appendLine("VERIFICATION FINDINGS:")
@@ -144,12 +146,14 @@ internal fun buildWarRoomCritics(query: String, architectOutput: String): List<S
 
 internal fun buildWarRoomJudgePrompt(
     query: String, architectOutput: String, criticOutputs: List<Pair<String, String>>,
-    failedLaneNotes: List<String> = emptyList()
+    failedLaneNotes: List<String> = emptyList(),
+    contextBrief: String = ""
 ): String = buildString {
     appendLine("Deliver ONE refined, robust final solution in the user's language, incorporating valid critiques and fixing concrete weaknesses.")
     appendLine("Follow it with a concise section titled exactly \"Key Risks Resolved\" summarizing issues caught and fixed.")
     if (failedLaneNotes.isNotEmpty()) { appendLine("Note skipped critic lenses from failed lanes:"); failedLaneNotes.forEach { appendLine("- $it") } }
     appendLine(); appendLine("REQUEST:"); appendLine(query)
+    if (contextBrief.isNotBlank()) { appendLine(); appendLine("CONTEXT:"); appendLine(contextBrief.trim()) }
     appendLine(); appendLine("ARCHITECT BASELINE:"); appendLine(architectOutput)
     appendLine(); appendLine("CRITIC REVIEWS:")
     criticOutputs.forEach { (title, output) -> appendLine("### $title"); appendLine(output) }
