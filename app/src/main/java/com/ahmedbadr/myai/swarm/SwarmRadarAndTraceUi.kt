@@ -1,6 +1,5 @@
 package com.ahmedbadr.myai.swarm
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.RepeatMode
@@ -8,78 +7,75 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
-import kotlinx.coroutines.delay
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.ahmedbadr.myai.formatContextMeterTokens
 import com.ahmedbadr.myai.ui.components.ZunoDestructiveButton
 import com.ahmedbadr.myai.ui.components.ZunoPrimaryButton
 import com.ahmedbadr.myai.ui.components.ZunoSecondaryButton
+import com.ahmedbadr.myai.ui.components.ZunoSectionHeader
 import com.ahmedbadr.myai.ui.theme.ZunoDesignTokens
 import com.ahmedbadr.myai.ui.theme.tabularNums
-
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 internal data class SwarmLaneProgress(val completedCount: Int, val finishedCount: Int, val totalCount: Int, val progressFraction: Float)
@@ -111,11 +107,13 @@ internal fun formatSwarmWaveHeader(waveIndex: Int, lanesInWave: List<SwarmLaneTr
     }
     return "WAVE $waveIndex · $phaseName"
 }
+
 @Composable private fun SwarmLivePulseDot(color: Color = ZunoDesignTokens.StatusLive) {
     val transition = rememberInfiniteTransition(label = "swarmLivePulse")
     val alpha by transition.animateFloat(0.35f, 1f, infiniteRepeatable(tween(850), RepeatMode.Reverse), label = "swarmLivePulseAlpha")
     Box(Modifier.size(7.dp).alpha(alpha).background(color, CircleShape))
 }
+
 @Composable private fun SwarmElapsedTimerPill(startedAtMillis: Long) {
     var nowMillis by remember(startedAtMillis) { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(startedAtMillis) { while (true) { delay(1000L); nowMillis = System.currentTimeMillis() } }
@@ -123,6 +121,15 @@ internal fun formatSwarmWaveHeader(waveIndex: Int, lanesInWave: List<SwarmLaneTr
         Text(formatSwarmElapsedSeconds(nowMillis - startedAtMillis), Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall.tabularNums(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
+@Composable
+private fun zunoOutlinedTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = ZunoDesignTokens.AgentAccent,
+    unfocusedBorderColor = ZunoDesignTokens.SubtleBorder,
+    cursorColor = ZunoDesignTokens.AgentAccent
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SwarmLiveRadarCard(
     state: SwarmExecutionState,
@@ -137,37 +144,104 @@ internal fun SwarmLiveRadarCard(
     onCancelPlan: () -> Unit = {}
 ) {
     val expandedLanes = remember(state.runId) { mutableStateMapOf<String, Boolean>() }
+    val clipboard = LocalClipboardManager.current
+    var copiedLaneId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(copiedLaneId) {
+        if (copiedLaneId != null) {
+            delay(1_500L)
+            copiedLaneId = null
+        }
+    }
+    val progress = remember(state.lanes) { computeSwarmLaneProgress(state.lanes) }
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.progressFraction,
+        animationSpec = tween(420),
+        label = "swarmLaneProgress"
+    )
+    val presetVisuals = swarmPresetVisuals(state.preset)
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+        border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadarBadge(when (state.recipe) { SwarmRecipe.DEEP_RESEARCH -> "Deep Analysis"; SwarmRecipe.WAR_ROOM -> "War Room"; SwarmRecipe.BEST_OF_N -> "Best-of-N"; SwarmRecipe.CUSTOM_SQUAD -> state.customSquadName?.trim()?.ifBlank { null } ?: "Custom Squad"; SwarmRecipe.MAP_REDUCE -> state.documentSummaryLabel?.trim()?.ifBlank { null }?.let { "Map-Reduce · $it" } ?: "Map-Reduce" }, true)
-                        RadarBadge(state.preset.name.replace('_', ' '), false)
-                        if (state.phase == SwarmExecutionPhase.SOLVING) RadarBadge("Solving", true, tint = ZunoDesignTokens.AgentAccent)
-                        if (state.phase == SwarmExecutionPhase.AWAITING_PLAN_APPROVAL) RadarBadge("Review Plan", true, tint = ZunoDesignTokens.StatusWarning)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                RadarBadge(
+                    when (state.recipe) {
+                        SwarmRecipe.DEEP_RESEARCH -> "Deep Analysis"
+                        SwarmRecipe.WAR_ROOM -> "War Room"
+                        SwarmRecipe.BEST_OF_N -> "Best-of-N"
+                        SwarmRecipe.CUSTOM_SQUAD -> state.customSquadName?.trim()?.ifBlank { null } ?: "Custom Squad"
+                        SwarmRecipe.MAP_REDUCE -> state.documentSummaryLabel?.trim()?.ifBlank { null }?.let { "Map-Reduce · $it" } ?: "Map-Reduce"
+                    }, true
+                )
+                Surface(
+                    color = presetVisuals.accentColor.copy(alpha = 0.13f),
+                    shape = ZunoDesignTokens.PillShape,
+                    border = BorderStroke(1.dp, presetVisuals.accentColor.copy(alpha = 0.38f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(presetVisuals.icon, contentDescription = null, modifier = Modifier.size(12.dp), tint = presetVisuals.accentColor)
+                        Text(presetVisuals.label, style = MaterialTheme.typography.labelSmall, color = presetVisuals.accentColor, maxLines = 1)
                     }
-                    Text(
-                        state.statusLabel.ifBlank { state.phase.name.replace('_', ' ') },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                }
+                if (state.phase == SwarmExecutionPhase.SOLVING) RadarBadge("Solving", true, tint = ZunoDesignTokens.AgentAccent)
+                if (state.phase == SwarmExecutionPhase.AWAITING_PLAN_APPROVAL) RadarBadge("Review Plan", true, tint = ZunoDesignTokens.StatusWarning)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        if (state.isRunning) SwarmLivePulseDot()
+                        Text(
+                            state.statusLabel.ifBlank { state.phase.name.replace('_', ' ') },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (state.isRunning && state.startedAtMillis > 0L) SwarmElapsedTimerPill(state.startedAtMillis)
+                    }
                 }
                 if (state.isRunning) {
-                    Button(
+                    ZunoDestructiveButton(
+                        text = "Stop",
                         onClick = onStopRun,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
-                        ),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) { Text("Stop") }
+                        modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+                        icon = Icons.Rounded.Stop,
+                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            if (state.lanes.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    LinearProgressIndicator(
+                        progress = { animatedProgress },
+                        modifier = Modifier.weight(1f).height(4.dp),
+                        color = ZunoDesignTokens.AgentAccent,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        strokeCap = androidx.compose.ui.graphics.StrokeCap.Round
+                    )
+                    Text(
+                        "${progress.finishedCount}/${progress.totalCount} lanes",
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
@@ -175,143 +249,221 @@ internal fun SwarmLiveRadarCard(
                 Text(
                     "${state.totalCalls} calls · ${formatContextMeterTokens(state.totalTokens)} tok · ${state.plannedConcurrency}x parallel" +
                         (if (state.hedgedWinCount > 0) " · ${state.hedgedWinCount} hedged" else ""),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.tabularNums(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
-                if (state.skippedFollowUpWave) {
-                    RadarBadge("Wave 4 skipped · No gaps found", true, tint = ZunoDesignTokens.StatusSuccess)
+                if (state.skippedFollowUpWave) RadarBadge("Wave 4 skipped · No gaps found", true, tint = ZunoDesignTokens.StatusSuccess)
+            }
+            state.searchCapabilityWarning?.let { warning ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = ZunoDesignTokens.StatusWarningContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, ZunoDesignTokens.StatusWarning.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, modifier = Modifier.size(15.dp), tint = ZunoDesignTokens.StatusWarning)
+                        Text(warning, style = MaterialTheme.typography.labelSmall, color = ZunoDesignTokens.StatusWarning)
+                    }
                 }
             }
-            state.searchCapabilityWarning?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = ZunoDesignTokens.StatusWarning)
-            }
-
 
             AnimatedVisibility(visible = state.phase == SwarmExecutionPhase.AWAITING_PLAN_APPROVAL) {
                 val validCount = pendingPlanDrafts.count { it.title.isNotBlank() || it.prompt.isNotBlank() }
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = Color(0xFF10100A),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     shape = RoundedCornerShape(15.dp),
-                    border = BorderStroke(1.dp, Color(0xFFFFB74D).copy(alpha = 0.7f))
+                    border = BorderStroke(1.dp, ZunoDesignTokens.StatusWarning.copy(alpha = 0.45f))
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Text("Pre-Flight Plan Approval", style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold, color = Color(0xFFFFCC80))
-                        Text("Planner finished (0 API keys locked). Edit, remove, or add angles before launching workers.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Pre-Flight Plan Approval", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Surface(color = ZunoDesignTokens.StatusWarningContainer, shape = ZunoDesignTokens.PillShape) {
+                                Text("Review Plan · 0 keys locked", modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp), style = MaterialTheme.typography.labelSmall, color = ZunoDesignTokens.StatusWarning, maxLines = 1)
+                            }
+                        }
+                        Text("Planner finished. Edit, remove, or add angles before launching workers.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         pendingPlanDrafts.forEachIndexed { index, angle ->
                             Surface(
-                                modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 shape = RoundedCornerShape(11.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)
                             ) {
                                 Column(modifier = Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Text("Angle ${index + 1}", modifier = Modifier.weight(1f),
-                                            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                                        IconButton(onClick = { onRemovePlanAngle(index) }, enabled = pendingPlanDrafts.size > 1) {
-                                            Icon(Icons.Rounded.Delete, contentDescription = "Delete angle")
+                                        Text("Angle ${index + 1}", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                        IconButton(
+                                            onClick = { onRemovePlanAngle(index) },
+                                            modifier = Modifier.minimumInteractiveComponentSize().size(40.dp),
+                                            enabled = pendingPlanDrafts.size > 1
+                                        ) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "Delete angle", tint = if (pendingPlanDrafts.size > 1) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
                                         }
                                     }
-                                    OutlinedTextField(value = angle.title,
+                                    OutlinedTextField(
+                                        value = angle.title,
                                         onValueChange = { onUpdatePlanAngle(index, it, angle.prompt) },
-                                        modifier = Modifier.fillMaxWidth(), label = { Text("Title") },
-                                        singleLine = true, textStyle = MaterialTheme.typography.bodySmall)
-                                    OutlinedTextField(value = angle.prompt,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        label = { Text("Title") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = zunoOutlinedTextFieldColors(),
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content)
+                                    )
+                                    OutlinedTextField(
+                                        value = angle.prompt,
                                         onValueChange = { onUpdatePlanAngle(index, angle.title, it) },
-                                        modifier = Modifier.fillMaxWidth(), label = { Text("Focus / Prompt") },
-                                        maxLines = 3, textStyle = MaterialTheme.typography.bodySmall)
+                                        modifier = Modifier.fillMaxWidth(),
+                                        label = { Text("Focus / Prompt") },
+                                        maxLines = 3,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = zunoOutlinedTextFieldColors(),
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content)
+                                    )
                                 }
                             }
                         }
-                        OutlinedButton(onClick = onAddPlanAngle, enabled = pendingPlanDrafts.size < 6,
-                            modifier = Modifier.fillMaxWidth()) { Text("+ Add angle") }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(onClick = onCancelPlan, modifier = Modifier.weight(1f)) { Text("Cancel") }
-                            Button(onClick = onApprovePlan, enabled = validCount > 0,
-                                modifier = Modifier.weight(1f)) { Text("Approve & Launch ($validCount)") }
+                        ZunoSecondaryButton(
+                            text = "+ Add angle",
+                            onClick = onAddPlanAngle,
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = pendingPlanDrafts.size < 6,
+                            icon = Icons.Rounded.Add
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ZunoSecondaryButton(text = "Cancel", onClick = onCancelPlan, modifier = Modifier.weight(1f))
+                            ZunoPrimaryButton(text = "Approve & Launch ($validCount)", onClick = onApprovePlan, modifier = Modifier.weight(1f), enabled = validCount > 0, icon = Icons.Rounded.PlayArrow)
                         }
                     }
                 }
             }
 
-            state.lanes.forEach { lane ->
-                val expanded = expandedLanes[lane.laneId] == true
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shape = RoundedCornerShape(13.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
+            val multiWave = state.lanes.map { it.waveIndex }.distinct().size > 1
+            if (multiWave) {
+                state.lanes.groupBy { it.waveIndex }.toSortedMap().forEach { (waveIndex, waveLanes) ->
+                    Text(
+                        formatSwarmWaveHeader(waveIndex, waveLanes),
+                        modifier = Modifier.fillMaxWidth().padding(top = 3.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    waveLanes.forEach { lane ->
+                        SwarmLiveLaneCard(lane, state, expandedLanes, copiedLaneId, clipboard, onSkipLane) { copiedLaneId = it }
+                    }
+                }
+            } else {
+                state.lanes.forEach { lane ->
+                    SwarmLiveLaneCard(lane, state, expandedLanes, copiedLaneId, clipboard, onSkipLane) { copiedLaneId = it }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwarmLiveLaneCard(
+    lane: SwarmLaneTrace,
+    state: SwarmExecutionState,
+    expandedLanes: MutableMap<String, Boolean>,
+    copiedLaneId: String?,
+    clipboard: androidx.compose.ui.platform.ClipboardManager,
+    onSkipLane: (String) -> Unit,
+    onCopyComplete: (String?) -> Unit
+) {
+    val expanded = expandedLanes[lane.laneId] == true
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(13.dp),
+        border = BorderStroke(1.dp, if (lane.status == SwarmLaneStatus.RUNNING) ZunoDesignTokens.AgentAccentBorder else ZunoDesignTokens.SubtleBorder)
+    ) {
+        Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(lane.title, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content), fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "${formatRadarRoleLabel(lane.role)} · Wave ${lane.waveIndex} · ${lane.modelId}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (lane.status == SwarmLaneStatus.RUNNING) {
+                    androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.6.dp, color = ZunoDesignTokens.AgentAccent)
+                }
+                if (lane.hedgedWin) HedgedLaneBadge()
+                RadarBadge(laneStatusLabel(lane.status), false, tint = laneStatusColor(lane.status))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                if (lane.accountLabel.isNotBlank()) RadarBadge(lane.accountLabel, false)
+                if (lane.durationMillis > 0L) Text(formatSwarmDuration(lane.durationMillis), style = MaterialTheme.typography.labelSmall.tabularNums(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (lane.totalTokens > 0) Text("${formatContextMeterTokens(lane.totalTokens)} tok", style = MaterialTheme.typography.labelSmall.tabularNums(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.weight(1f))
+                if (lane.status == SwarmLaneStatus.COMPLETED && lane.outputText.isNotBlank()) {
+                    Surface(
+                        onClick = { expandedLanes[lane.laneId] = !expanded },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                        shape = ZunoDesignTokens.PillShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)
+                    ) {
+                        Text(if (expanded) "Hide" else "Live Peek", modifier = Modifier.defaultMinSize(minHeight = 32.dp).padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+                if (state.isRunning &&
+                    lane.role in setOf(SwarmAgentRole.WEB_SEARCHER, SwarmAgentRole.VERIFIER, SwarmAgentRole.CRITIC, SwarmAgentRole.MAPPER, SwarmAgentRole.REDUCER) &&
+                    lane.status in setOf(SwarmLaneStatus.RUNNING, SwarmLaneStatus.QUEUED)
                 ) {
-                    Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(lane.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "${formatRadarRoleLabel(lane.role)} · Wave ${lane.waveIndex} · ${lane.modelId}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (lane.hedgedWin) HedgedLaneBadge()
-                            RadarBadge(laneStatusLabel(lane.status), false, tint = laneStatusColor(lane.status))
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            if (lane.accountLabel.isNotBlank()) RadarBadge(lane.accountLabel, false)
-                            if (lane.durationMillis > 0L) {
-                                Text(formatSwarmDuration(lane.durationMillis), style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            if (lane.totalTokens > 0) {
-                                Text("${formatContextMeterTokens(lane.totalTokens)} tok", style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Spacer(Modifier.weight(1f))
-                            if (lane.status == SwarmLaneStatus.COMPLETED && lane.outputText.isNotBlank()) {
-                                TextButton(onClick = { expandedLanes[lane.laneId] = !expanded }) {
-                                    Text(if (expanded) "Hide" else "Live Peek")
+                    Surface(
+                        onClick = { onSkipLane(lane.laneId) },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                        shape = ZunoDesignTokens.PillShape,
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f))
+                    ) {
+                        Text("Skip", modifier = Modifier.defaultMinSize(minHeight = 32.dp).padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, maxLines = 1)
+                    }
+                }
+            }
+            AnimatedVisibility(visible = expanded && lane.outputText.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState()).padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                            Surface(
+                                onClick = { clipboard.setText(AnnotatedString(lane.outputText)); onCopyComplete(lane.laneId) },
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                shape = ZunoDesignTokens.PillShape,
+                                color = if (copiedLaneId == lane.laneId) ZunoDesignTokens.StatusSuccess.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, if (copiedLaneId == lane.laneId) ZunoDesignTokens.StatusSuccess.copy(alpha = 0.4f) else ZunoDesignTokens.SubtleBorder)
+                            ) {
+                                Row(modifier = Modifier.defaultMinSize(minHeight = 30.dp).padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Crossfade(targetState = copiedLaneId == lane.laneId, label = "livePeekCopyIcon") { copied ->
+                                        Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy, contentDescription = if (copied) "Copied" else "Copy output", modifier = Modifier.size(14.dp), tint = if (copied) ZunoDesignTokens.StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text(if (copiedLaneId == lane.laneId) "Copied" else "Copy", style = MaterialTheme.typography.labelSmall, color = if (copiedLaneId == lane.laneId) ZunoDesignTokens.StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-                            if (state.isRunning &&
-                                lane.role in setOf(
-                                    SwarmAgentRole.WEB_SEARCHER,
-                                    SwarmAgentRole.VERIFIER,
-                                    SwarmAgentRole.CRITIC,
-                                    SwarmAgentRole.MAPPER,
-                                    SwarmAgentRole.REDUCER
-                                ) &&
-                                lane.status in setOf(SwarmLaneStatus.RUNNING, SwarmLaneStatus.QUEUED)
-                            ) {
-                                TextButton(onClick = { onSkipLane(lane.laneId) }) { Text("Skip") }
-                            }
                         }
-                        AnimatedVisibility(visible = expanded && lane.outputText.isNotBlank()) {
-                            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(9.dp)) {
-                                Text(
-                                    lane.outputText,
-                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                        if (lane.status in setOf(
-                                SwarmLaneStatus.FAILED,
-                                SwarmLaneStatus.FILTERED_SAFETY,
-                                SwarmLaneStatus.SKIPPED
-                            )
-                        ) {
-                            lane.errorNote?.takeIf { it.isNotBlank() }?.let {
-                                Text(it, style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
+                        Text(lane.outputText, style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content), color = MaterialTheme.colorScheme.onSurface)
                     }
+                }
+            }
+            if (lane.status in setOf(SwarmLaneStatus.FAILED, SwarmLaneStatus.FILTERED_SAFETY, SwarmLaneStatus.SKIPPED)) {
+                lane.errorNote?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = if (lane.status == SwarmLaneStatus.SKIPPED) ZunoDesignTokens.StatusWarning else MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -334,13 +486,18 @@ internal fun SwarmPartialFindingsBanner(
         .ifBlank { partialMarkdown.trim() }
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = Color(0xFF080808),
+        color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, ZunoDesignTokens.AgentAccentBorder)
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Swarm stopped early · Partial findings ready",
-                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            ZunoSectionHeader(
+                icon = Icons.Rounded.WarningAmber,
+                title = "Partial findings ready",
+                subtitle = "Swarm stopped early · Save the work completed so far",
+                iconTint = ZunoDesignTokens.StatusWarning,
+                iconContainerColor = ZunoDesignTokens.StatusWarningContainer
+            )
             Text(
                 previewText,
                 style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
@@ -348,10 +505,9 @@ internal fun SwarmPartialFindingsBanner(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onDismiss) { Text("Dismiss") }
-                Button(onClick = onSavePartial, shape = RoundedCornerShape(11.dp)) { Text("Save Partial") }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                ZunoSecondaryButton(text = "Dismiss", onClick = onDismiss)
+                ZunoPrimaryButton(text = "Save Partial", onClick = onSavePartial)
             }
         }
     }
