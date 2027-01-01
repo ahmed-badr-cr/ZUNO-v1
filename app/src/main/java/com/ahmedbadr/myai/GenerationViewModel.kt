@@ -25,6 +25,7 @@ import com.ahmedbadr.myai.swarm.SwarmBlackBoxStore
 import com.ahmedbadr.myai.swarm.SwarmPendingRetryRecord
 import com.ahmedbadr.myai.swarm.SwarmPendingRetryStore
 import com.ahmedbadr.myai.swarm.SwarmStopReason
+import com.ahmedbadr.myai.swarm.SwarmRetryRoutingPolicy
 import com.ahmedbadr.myai.swarm.SwarmConfig
 import com.ahmedbadr.myai.swarm.SwarmExtractedDocument
 import com.ahmedbadr.myai.swarm.MAP_REDUCE_DEFAULT_QUERY
@@ -44,6 +45,7 @@ import com.ahmedbadr.myai.gemini.SmartApiPool
 import com.ahmedbadr.myai.gemini.StoredGeminiDocument
 import com.ahmedbadr.myai.gemini.StoredGeminiImage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -235,7 +237,6 @@ internal class GenerationViewModel(
     private var activeSwarmEngine: ZunoSwarmEngine? = null
     private var swarmJob: Job? = null
     private val swarmGuard = MonotonicOperationGuard()
-    private var swarmUserStopRequested = false
     private var swarmStopReason: SwarmStopReason? = null
 
     fun cancelAutoCompaction() {
@@ -454,7 +455,6 @@ internal class GenerationViewModel(
     }
 
     fun clearRetryContext() {
-        swarmUserStopRequested = false
         swarmGuard.invalidate()
         swarmJob?.cancel()
         swarmJob = null
@@ -588,9 +588,103 @@ internal class GenerationViewModel(
             activeSwarmEngine?.cancelPendingPlan() == true
         ) return
         swarmStopReason = reason
-        swarmUserStopRequested = (reason == SwarmStopReason.USER_STOP)
         swarmJob?.cancel()
     }
+
+    private fun buildPendingSwarmPartialSnapshot(
+        conversationId: String,
+        runId: String,
+        query: String,
+        config: SwarmConfig,
+        activeChatModelId: String,
+        attachedDocuments: List<SwarmExtractedDocument>,
+        snap: SwarmExecutionState,
+        stopReason: SwarmStopReason?,
+        failedDuringSynthesis: Boolean
+    ): PendingSwarmPartial? {
+        val partialMd = buildPartialFindingsMarkdown(
+            query = query,
+            lanes = snap.lanes,
+            verifiedSources = snap.verifiedSources,
+            streamingJudgeText = snap.streamingJudgeText,
+            footerNote = SwarmRetryRoutingPolicy.partialFooterNote(
+                stopReason = stopReason,
+                failedDuringSynthesis = failedDuringSynthesis
+            )
+        )
+        if (partialMd.isBlank()) return null
+        val judgeId = resolveSwarmModels(
+            config,
+            ModelCapabilityRegistry.chatModels.map { it.toSwarmModelDescriptor() },
+            activeChatModelId
+        ).judgeModelId
+        val partialTrace = SwarmRunTrace(
+            runId = runId,
+            conversationId = conversationId,
+            messageId = null,
+            recipe = config.recipe,
+            preset = config.preset,
+            query = query,
+            startedAtMillis = snap.startedAtMillis,
+            completedAtMillis = System.currentTimeMillis(),
+            skippedFollowUpWave = snap.skippedFollowUpWave,
+            partialSynthesis = true,
+            totalCalls = snap.totalCalls,
+            totalTokens = snap.totalTokens,
+            lanes = snap.lanes,
+            verifiedSources = snap.verifiedSources,
+            customSquadName = snap.customSquadName,
+            documentSummaryLabel = formatAgentDocumentSummaryLabel(attachedDocuments),
+            hedgedWinCount = snap.hedgedWinCount
+        )
+        val partialGrounding = snap.verifiedSources.takeIf { it.isNotEmpty() }?.let { sources ->
+            GeminiGroundingMetadata(
+                sources = sources.map {
+                    GroundingSource(
+                        title = it.title,
+                        uri = it.url,
+                        kind = GroundingSourceKind.WEB_SEARCH
+                    )
+                }
+            )
+        }
+        return PendingSwarmPartial(
+            conversationId = conversationId,
+            query = query,
+            judgeModelId = judgeId,
+            markdown = partialMd,
+            trace = partialTrace,
+            groundingMetadata = partialGrounding,
+            subtitle = SwarmRetryRoutingPolicy.partialBannerSubtitle(
+                stopReason = stopReason,
+                failedDuringSynthesis = failedDuringSynthesis
+            )
+        )
+    }
+
+    private fun buildPendingRetryRecord(
+        conversationId: String,
+        userMessageId: String,
+        query: String,
+        config: SwarmConfig,
+        customSquad: CustomSquad?,
+        attachedDocuments: List<SwarmExtractedDocument>,
+        stopReason: SwarmStopReason? = null
+    ): SwarmPendingRetryRecord = SwarmPendingRetryRecord(
+        conversationId = conversationId,
+        userMessageId = userMessageId,
+        query = query,
+        recipe = config.recipe,
+        preset = config.preset,
+        customSquadId = customSquad?.id ?: config.selectedCustomSquadId,
+        customSquadName = customSquad?.name,
+        backgroundRunServiceEnabled = config.backgroundRunServiceEnabled,
+        requirePlanApproval = config.requirePlanApproval,
+        requiresDocumentReattach = config.recipe == SwarmRecipe.MAP_REDUCE || attachedDocuments.isNotEmpty(),
+        documentSummaryLabel = formatAgentDocumentSummaryLabel(attachedDocuments),
+        stopReason = stopReason,
+        savedAtMillis = System.currentTimeMillis()
+    )
 
     internal fun startSwarmRun(
         conversationId: String?,
@@ -611,8 +705,6 @@ internal class GenerationViewModel(
         existingUserMessageId: String? = null,
         onBackgroundServiceStart: (() -> Unit)? = null
     ) {
-        pendingSwarmRetry.value = null
-        cancelAutoCompaction()
         val effectiveQuery = query.trim().ifBlank {
             if (config.recipe == SwarmRecipe.MAP_REDUCE && attachedDocuments.isNotEmpty()) MAP_REDUCE_DEFAULT_QUERY else ""
         }
@@ -623,7 +715,16 @@ internal class GenerationViewModel(
             return
         }
 
-        swarmUserStopRequested = false
+        pendingSwarmRetry.value = null
+        pendingSwarmRegenerateChoice.value = null
+        cancelAutoCompaction()
+        retryContext.value = null
+        streamingText.value = ""
+        streamingGrounding.value = null
+        partialSaved.value = false
+        errorRecoveryAction.value = ErrorRecoveryAction.NONE
+        errorIsWarning.value = false
+        swarmStopReason = null
         val token = swarmGuard.begin()
         swarmJob?.cancel()
         pendingSwarmPartial.value = null
@@ -648,10 +749,25 @@ internal class GenerationViewModel(
                 SwarmBackgroundRunBridge.onRunStarted(
                     runId = runId,
                     initialState = initialBgState,
-                    onStopRequested = { stopSwarmRun() }
+                    onStopRequested = { reason -> stopSwarmRun(reason) }
                 )
                 onBackgroundServiceStart?.invoke()
             }
+            fun currentRetry(conversationId: String, userMessageId: String) = PendingSwarmRetry(
+                conversationId = conversationId,
+                userMessageId = userMessageId,
+                query = effectiveQuery,
+                config = config,
+                accounts = accounts,
+                preferredAccountId = preferredAccountId,
+                activeChatModelId = activeChatModelId,
+                recentChatTurns = recentChatTurns,
+                chatSystemInstruction = chatSystemInstruction,
+                chatSafetySettings = chatSafetySettings,
+                customAgentSafetySettings = customAgentSafetySettings,
+                customSquad = customSquad,
+                attachedDocuments = attachedDocuments
+            )
             try {
                 if (targetConversationId == null) {
                     val created = localData.createConversation(
@@ -672,6 +788,23 @@ internal class GenerationViewModel(
                     )
                     persistedUserMessageId = savedUser.id
                 }
+                val resolvedUserMessageId = persistedUserMessageId ?: return@launch
+                if (existingUserMessageId != null) {
+                    runCatching { localData.deleteMessagesAfter(resolvedUserMessageId) }
+                }
+                val initialRecord = buildPendingRetryRecord(
+                    resolvedConversationId,
+                    resolvedUserMessageId,
+                    effectiveQuery,
+                    config,
+                    customSquad,
+                    attachedDocuments,
+                    stopReason = null
+                )
+                withContext(Dispatchers.IO) {
+                    runCatching { swarmPendingRetryStore?.save(initialRecord) }
+                }
+                if (swarmGuard.isCurrent(token)) persistedSwarmRetry.value = initialRecord
 
                 val gateway = DefaultSwarmRuntimeGateway(
                     accountRepository = accountRepository,
@@ -736,6 +869,17 @@ internal class GenerationViewModel(
                     status = "complete",
                     generationSettingsJson = encodedGrounding
                 )
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        swarmPendingRetryStore?.deleteIfMatchesMessage(resolvedConversationId, resolvedUserMessageId)
+                    }
+                }
+                if (swarmGuard.isCurrent(token)) {
+                    pendingSwarmRetry.value = null
+                    if (persistedSwarmRetry.value?.conversationId == resolvedConversationId &&
+                        persistedSwarmRetry.value?.userMessageId == resolvedUserMessageId
+                    ) persistedSwarmRetry.value = null
+                }
                 val promotedTrace = outcome.trace.copy(messageId = savedMessage.id)
                 withContext(Dispatchers.IO) {
                     runCatching { swarmBlackBoxStore?.saveTrace(promotedTrace) }
@@ -752,6 +896,30 @@ internal class GenerationViewModel(
             } catch (_: SwarmPlanCancelledException) {
                 pendingPlanDrafts.value = emptyList()
                 initializedPlanDraftRunId = null
+                val convId = targetConversationId
+                val msgId = persistedUserMessageId
+                if (existingUserMessageId == null && convId != null && msgId != null) {
+                    val deleted = runCatching { localData.deleteTrailingUserMessage(convId, msgId) }.getOrDefault(false)
+                    if (deleted) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { swarmPendingRetryStore?.deleteIfMatchesMessage(convId, msgId) }
+                        }
+                        if (swarmGuard.isCurrent(token)) {
+                            pendingSwarmRetry.value = null
+                            if (persistedSwarmRetry.value?.conversationId == convId &&
+                                persistedSwarmRetry.value?.userMessageId == msgId
+                            ) persistedSwarmRetry.value = null
+                            val restoreText = displayUserText.takeIf { it.isNotBlank() } ?: effectiveQuery
+                            if (restoreText.isNotBlank()) planCancelDraftRestore.value = PlanCancelDraftRestore(convId, restoreText)
+                        }
+                    } else if (swarmGuard.isCurrent(token)) {
+                        pendingSwarmRetry.value = currentRetry(convId, msgId)
+                    }
+                } else if (existingUserMessageId != null && swarmGuard.isCurrent(token) &&
+                    convId != null && msgId != null
+                ) {
+                    pendingSwarmRetry.value = currentRetry(convId, msgId)
+                }
                 if (swarmGuard.isCurrent(token)) {
                     swarmState.value = (activeSwarmEngine?.state?.value ?: swarmState.value).copy(
                         phase = SwarmExecutionPhase.CANCELLED,
@@ -763,105 +931,76 @@ internal class GenerationViewModel(
                     runId, if (swarmGuard.isCurrent(token)) swarmState.value else null
                 )
             } catch (cancelled: CancellationException) {
+                val stopReason = swarmStopReason
                 val convId = targetConversationId
+                val msgId = persistedUserMessageId
                 val snap = activeSwarmEngine?.state?.value ?: swarmState.value
-                if (swarmUserStopRequested && convId != null &&
+                if (stopReason != null && convId != null &&
                     snap.phase != SwarmExecutionPhase.AWAITING_PLAN_APPROVAL
                 ) {
-                    val partialMd = buildPartialFindingsMarkdown(
-                        effectiveQuery, snap.lanes, snap.verifiedSources, snap.streamingJudgeText
-                    )
-                    if (partialMd.isNotBlank()) {
-                        val judgeId = resolveSwarmModels(
-                            config,
-                            ModelCapabilityRegistry.chatModels.map { it.toSwarmModelDescriptor() },
-                            activeChatModelId
-                        ).judgeModelId
-                        val partialTrace = SwarmRunTrace(
-                            runId = runId,
-                            conversationId = convId,
-                            messageId = null,
-                            recipe = config.recipe,
-                            preset = config.preset,
-                            query = effectiveQuery,
-                            startedAtMillis = snap.startedAtMillis,
-                            completedAtMillis = System.currentTimeMillis(),
-                            skippedFollowUpWave = snap.skippedFollowUpWave,
-                            partialSynthesis = true,
-                            totalCalls = snap.totalCalls,
-                            totalTokens = snap.totalTokens,
-                            lanes = snap.lanes,
-                            verifiedSources = snap.verifiedSources,
-                            documentSummaryLabel = formatAgentDocumentSummaryLabel(attachedDocuments),
-                        hedgedWinCount = snap.hedgedWinCount
-                        )
-                        val partialGrounding = snap.verifiedSources.takeIf { it.isNotEmpty() }?.let { sources ->
-                            GeminiGroundingMetadata(
-                                sources = sources.map {
-                                    GroundingSource(
-                                        title = it.title,
-                                        uri = it.url,
-                                        kind = GroundingSourceKind.WEB_SEARCH
-                                    )
-                                }
-                            )
-                        }
-                        pendingSwarmPartial.value = PendingSwarmPartial(
-                            convId, effectiveQuery, judgeId, partialMd, partialTrace, partialGrounding
-                        )
-                    }
-                }
-                if (swarmGuard.isCurrent(token) && pendingSwarmPartial.value == null &&
-                    convId != null && persistedUserMessageId != null
-                ) {
-                    pendingSwarmRetry.value = PendingSwarmRetry(
+                    buildPendingSwarmPartialSnapshot(
                         conversationId = convId,
-                        userMessageId = persistedUserMessageId!!,
+                        runId = runId,
                         query = effectiveQuery,
                         config = config,
-                        accounts = accounts,
-                        preferredAccountId = preferredAccountId,
                         activeChatModelId = activeChatModelId,
-                        recentChatTurns = recentChatTurns,
-                        chatSystemInstruction = chatSystemInstruction,
-                        chatSafetySettings = chatSafetySettings,
-                        customAgentSafetySettings = customAgentSafetySettings,
-                        customSquad = customSquad,
-                        attachedDocuments = attachedDocuments
+                        attachedDocuments = attachedDocuments,
+                        snap = snap,
+                        stopReason = stopReason,
+                        failedDuringSynthesis = false
+                    )?.let { if (swarmGuard.isCurrent(token)) pendingSwarmPartial.value = it }
+                }
+                if (swarmGuard.isCurrent(token) && convId != null && msgId != null) {
+                    pendingSwarmRetry.value = currentRetry(convId, msgId)
+                    val updatedRecord = buildPendingRetryRecord(
+                        convId, msgId, effectiveQuery, config, customSquad, attachedDocuments, stopReason
                     )
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { swarmPendingRetryStore?.save(updatedRecord) }
+                    }
+                    if (swarmGuard.isCurrent(token)) persistedSwarmRetry.value = updatedRecord
                 }
                 if (snap.phase == SwarmExecutionPhase.AWAITING_PLAN_APPROVAL) {
                     pendingPlanDrafts.value = emptyList()
                     initializedPlanDraftRunId = null
                 }
                 if (swarmGuard.isCurrent(token)) {
+                    val timeout = stopReason == SwarmStopReason.BACKGROUND_TIMEOUT
                     swarmState.value = (activeSwarmEngine?.state?.value ?: swarmState.value).copy(
                         phase = SwarmExecutionPhase.CANCELLED,
-                        statusLabel = "Swarm stopped",
+                        statusLabel = if (timeout) "Swarm paused (background time limit)" else "Swarm stopped",
                         pendingPlanAngles = emptyList()
                     )
+                    if (timeout) {
+                        errorText.value = "Android paused the background Swarm run due to the OS time limit. Retry will resume in Agent Swarm."
+                        errorIsWarning.value = true
+                    }
                 }
                 if (useBackgroundService) SwarmBackgroundRunBridge.onRunFinished(
                     runId, if (swarmGuard.isCurrent(token)) swarmState.value else null
                 )
                 throw cancelled
             } catch (error: Exception) {
-                if (swarmGuard.isCurrent(token) && targetConversationId != null && persistedUserMessageId != null) {
-                    pendingSwarmRetry.value = PendingSwarmRetry(
-                        conversationId = targetConversationId!!,
-                        userMessageId = persistedUserMessageId!!,
+                val convId = targetConversationId
+                val msgId = persistedUserMessageId
+                val snap = activeSwarmEngine?.state?.value ?: swarmState.value
+                if (swarmGuard.isCurrent(token) && convId != null && msgId != null) {
+                    pendingSwarmRetry.value = currentRetry(convId, msgId)
+                }
+                if (swarmGuard.isCurrent(token) && convId != null &&
+                    snap.phase != SwarmExecutionPhase.AWAITING_PLAN_APPROVAL
+                ) {
+                    buildPendingSwarmPartialSnapshot(
+                        conversationId = convId,
+                        runId = runId,
                         query = effectiveQuery,
                         config = config,
-                        accounts = accounts,
-                        preferredAccountId = preferredAccountId,
                         activeChatModelId = activeChatModelId,
-                        recentChatTurns = recentChatTurns,
-                        chatSystemInstruction = chatSystemInstruction,
-                        chatSafetySettings = chatSafetySettings,
-                        customAgentSafetySettings = customAgentSafetySettings,
-                        customSquad = customSquad,
-                        attachedDocuments = attachedDocuments
-                    )
+                        attachedDocuments = attachedDocuments,
+                        snap = snap,
+                        stopReason = null,
+                        failedDuringSynthesis = true
+                    )?.let { pendingSwarmPartial.value = it }
                 }
                 if (swarmGuard.isCurrent(token)) {
                     val explained = GeminiErrorExplainer.explain(error, GeminiOperation.CHAT)
@@ -910,6 +1049,50 @@ internal class GenerationViewModel(
             customSquad = pending.customSquad,
             attachedDocuments = pending.attachedDocuments,
             existingUserMessageId = pending.userMessageId,
+            onBackgroundServiceStart = onBackgroundServiceStart
+        )
+        return true
+    }
+
+    fun retrySwarmFromPersistedRecord(
+        record: SwarmPendingRetryRecord,
+        baseConfig: SwarmConfig,
+        accounts: List<ApiAccountEntity>,
+        preferredAccountId: String?,
+        activeChatModelId: String,
+        recentChatTurns: List<Pair<String, String>>,
+        chatSystemInstruction: String,
+        chatSafetySettings: List<ModelSafetySetting>,
+        customAgentSafetySettings: List<ModelSafetySetting>,
+        customSquad: CustomSquad? = null,
+        onBackgroundServiceStart: (() -> Unit)? = null
+    ): Boolean {
+        if (record.requiresDocumentReattach) {
+            errorText.value = "This Map-Reduce run needs its documents re-attached before retrying in Agent Swarm."
+            errorIsWarning.value = true
+            return false
+        }
+        if (isSwarmRunning.value || isSending.value || isPreparingSend.value) return false
+        val launchConfig = baseConfig.copy(
+            recipe = record.recipe,
+            preset = record.preset,
+            selectedCustomSquadId = record.customSquadId,
+            backgroundRunServiceEnabled = record.backgroundRunServiceEnabled,
+            requirePlanApproval = record.requirePlanApproval
+        )
+        startSwarmRun(
+            conversationId = record.conversationId,
+            query = record.query,
+            config = launchConfig,
+            accounts = accounts,
+            preferredAccountId = preferredAccountId,
+            activeChatModelId = activeChatModelId,
+            recentChatTurns = recentChatTurns,
+            chatSystemInstruction = chatSystemInstruction,
+            chatSafetySettings = chatSafetySettings,
+            customAgentSafetySettings = customAgentSafetySettings,
+            customSquad = customSquad,
+            existingUserMessageId = record.userMessageId,
             onBackgroundServiceStart = onBackgroundServiceStart
         )
         return true
