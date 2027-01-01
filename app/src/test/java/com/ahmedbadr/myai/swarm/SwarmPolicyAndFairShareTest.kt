@@ -340,7 +340,6 @@ internal class SwarmPolicyAndFairShareTest {
         assertEquals(1_800, workerMaxOutputTokensForRole(SwarmAgentRole.SPECIALIST, 8_192))
     }
 
-}
 
     @Test
     fun autoThinkingKeepsPlannerAndGapDetectorLowWhileHonoringExplicitOverrides() {
@@ -453,3 +452,4 @@ internal class SwarmPolicyAndFairShareTest {
         assertTrue(legacy.includeRecentChatContext)
     }
 
+}
