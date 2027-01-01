@@ -223,6 +223,16 @@ class LocalDataRepository(
         removed
     }
 
+    /** Safely removes a single unanswered user turn ONLY if it is still the trailing message in its conversation. */
+    suspend fun deleteTrailingUserMessage(conversationId: String, messageId: String): Boolean = database.withTransaction {
+        val ordered = database.messageDao().getForConversation(conversationId)
+        val last = ordered.lastOrNull() ?: return@withTransaction false
+        if (last.id != messageId || last.role != "user") return@withTransaction false
+        database.messageDao().deleteByIds(listOf(messageId))
+        database.conversationDao().updateTimestamp(conversationId, System.currentTimeMillis())
+        true
+    }
+
     suspend fun getMessagesUpTo(
         conversationId: String,
         upToMessageId: String

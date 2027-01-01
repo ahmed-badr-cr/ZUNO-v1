@@ -155,6 +155,10 @@ import com.ahmedbadr.myai.swarm.CustomSquadEditorSheet
 import com.ahmedbadr.myai.swarm.CustomSquadStore
 import com.ahmedbadr.myai.swarm.CustomSquadsSheet
 import com.ahmedbadr.myai.swarm.SwarmBlackBoxStore
+import com.ahmedbadr.myai.swarm.SwarmPendingRetryStore
+import com.ahmedbadr.myai.swarm.SwarmRegenerateChoiceDialog
+import com.ahmedbadr.myai.swarm.SwarmRetryRoutingPolicy
+import com.ahmedbadr.myai.swarm.SwarmStopReason
 import com.ahmedbadr.myai.swarm.SwarmExtractedDocument
 import com.ahmedbadr.myai.swarm.AgentDocumentIntake
 import com.ahmedbadr.myai.swarm.MAX_AGENT_DOCUMENTS
@@ -272,6 +276,7 @@ fun MyAiApp(
                     memorySuggestionGenerator = memorySuggestionGenerator,
                     apiPool = smartApiPool,
                     swarmBlackBoxStore = swarmBlackBoxStore,
+                    swarmPendingRetryStore = SwarmPendingRetryStore(context),
                     contextCheckpointStore = contextCheckpointStore
                 ) as T
             }
@@ -1930,6 +1935,7 @@ fun MyAiApp(
         customSquads = loaded.third
     }
     LaunchedEffect(selectedConversationId) {
+        generationOwner.refreshPersistedSwarmRetry(selectedConversationId)
         val traces = selectedConversationId?.let { convId ->
             withContext(Dispatchers.IO) {
                 runCatching { swarmBlackBoxStore.loadTracesForConversation(convId) }
@@ -1944,6 +1950,13 @@ fun MyAiApp(
         val trace = generationOwner.lastPersistedSwarmTrace.value
         if (trace != null && trace.conversationId == selectedConversationId && trace.messageId != null) {
             conversationSwarmTraces = conversationSwarmTraces + (trace.messageId to trace)
+        }
+    }
+    LaunchedEffect(generationOwner.planCancelDraftRestore.value, selectedConversationId) {
+        val pendingRestore = generationOwner.planCancelDraftRestore.value
+        if (pendingRestore != null && pendingRestore.conversationId == selectedConversationId) {
+            if (draft.isBlank()) draft = pendingRestore.text
+            generationOwner.consumePlanCancelDraftRestore()
         }
     }
     LaunchedEffect(generationOwner.pendingReturnToChatAfterSwarm.value) {
@@ -3055,6 +3068,67 @@ fun MyAiApp(
         }
     }
 
+    fun startSwarmRegenerating(userMessage: MessageEntity, trace: SwarmRunTrace) {
+        if (isSending || isPreparingSend || isSwarmRunning || isForking || selectedConversationId != userMessage.conversationId) return
+        if (trace.recipe == SwarmRecipe.MAP_REDUCE || swarmReadyKeysCount <= 0) return
+        generationOwner.clearPendingSwarmRetry(userMessage.conversationId)
+        generationOwner.launchPreparation { prepRunId ->
+            try {
+                val removed = localData.deleteMessagesAfter(userMessage.id)
+                reconcileContextCheckpointAfterMutation(userMessage.conversationId, editedMessageId = null)
+                if (!generationOwner.isCurrentRun(prepRunId)) return@launchPreparation
+                val removedIds = removed.map { it.id }.toSet()
+                if (removedIds.isNotEmpty()) conversationSwarmTraces = conversationSwarmTraces - removedIds
+                val stillReferencedNames = localData.observeMessages(userMessage.conversationId).first().flatMap { stored ->
+                    stored.attachmentsJson?.let(imageStore::decodeMetadata).orEmpty()
+                }.map { it.fileName }.toSet()
+                val orphanedImages = removed.flatMap { stored ->
+                    stored.attachmentsJson?.let(imageStore::decodeMetadata).orEmpty()
+                }.filterNot { it.fileName in stillReferencedNames }
+                imageStore.delete(orphanedImages.distinctBy { it.fileName })
+                val stillReferencedDocumentNames = localData.observeMessages(userMessage.conversationId).first()
+                    .flatMap { stored -> stored.attachmentsJson?.let(GeminiDocumentAttachmentStore::decodeDocumentMetadata).orEmpty() }
+                    .map { it.fileName }.toSet()
+                val orphanedDocuments = removed.flatMap { stored ->
+                    stored.attachmentsJson?.let(GeminiDocumentAttachmentStore::decodeDocumentMetadata).orEmpty()
+                }.filterNot { it.fileName in stillReferencedDocumentNames }
+                documentStore.delete(orphanedDocuments.distinctBy { it.fileName })
+                if (!generationOwner.isCurrentRun(prepRunId)) return@launchPreparation
+                val matchedSquad = if (trace.recipe == SwarmRecipe.CUSTOM_SQUAD) {
+                    trace.customSquadName?.let { name -> customSquads.firstOrNull { it.name == name } } ?: activeCustomSquad
+                } else null
+                val launchConfig = swarmConfig.copy(
+                    recipe = trace.recipe,
+                    preset = trace.preset,
+                    selectedCustomSquadId = matchedSquad?.id ?: swarmConfig.selectedCustomSquadId
+                )
+                val recentTurns = messages.takeWhile { it.id != userMessage.id }.takeLast(6).map { it.role to it.content }
+                val queryForEngine = trace.query.trim().ifBlank { userMessage.content.trim() }
+                errorText = null
+                generationOwner.startSwarmRun(
+                    conversationId = userMessage.conversationId,
+                    query = queryForEngine,
+                    config = launchConfig,
+                    accounts = accounts,
+                    preferredAccountId = selectedAccountId,
+                    activeChatModelId = selectedModelId,
+                    recentChatTurns = recentTurns,
+                    chatSystemInstruction = currentModelSettings?.systemInstruction.orEmpty(),
+                    chatSafetySettings = currentModelSettings?.safetySettings.orEmpty(),
+                    customAgentSafetySettings = customAgentSafetySettings,
+                    persistedUserContent = userMessage.content,
+                    customSquad = matchedSquad,
+                    existingUserMessageId = userMessage.id,
+                    onBackgroundServiceStart = { SwarmForegroundService.startSafely(appContext) }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (generationOwner.isCurrentRun(prepRunId)) errorText = error.message ?: "Unable to regenerate with Agent Swarm."
+            }
+        }
+    }
+
     fun retryInterruptedMessage(userMessage: MessageEntity) {
         val accountId = selectedAccountId ?: return
         if (isSending || isSwarmRunning || selectedConversationId != userMessage.conversationId) return
@@ -3574,27 +3648,113 @@ fun MyAiApp(
                             val matchingSwarmRetry = pendingSwarmRetry?.takeIf {
                                 it.conversationId == interrupted.conversationId && it.userMessageId == interrupted.id
                             }
-                            if (matchingSwarmRetry != null) {
-                                InterruptedResponseCard(
-                                    enabled = swarmReadyKeysCount > 0 && !isSending && !isSwarmRunning,
-                                    subtitle = if (matchingSwarmRetry.attachedDocuments.isNotEmpty()) {
-                                        "The Agent Map-Reduce run was interrupted. Retry with your attached documents without duplicating the message."
-                                    } else {
-                                        "The Agent Swarm run was interrupted. Retry without duplicating the message."
-                                    },
-                                    onRetry = {
-                                        generationOwner.retryFailedSwarmRun(
-                                            accountsOverride = accounts,
-                                            preferredAccountIdOverride = selectedAccountId,
-                                            onBackgroundServiceStart = { SwarmForegroundService.startSafely(appContext) }
-                                        )
-                                    }
-                                )
-                            } else {
-                                InterruptedResponseCard(
-                                    enabled = selectedAccountId != null && !isSending && !isSwarmRunning,
-                                    onRetry = { retryInterruptedMessage(interrupted) }
-                                )
+                            val persistedRecord = generationOwner.persistedSwarmRetry.value
+                            val retryTarget = SwarmRetryRoutingPolicy.resolveInterruptedRetryTarget(
+                                interruptedConversationId = interrupted.conversationId,
+                                interruptedUserMessageId = interrupted.id,
+                                hasMatchingInMemorySwarmRetry = matchingSwarmRetry != null,
+                                persistedRecord = persistedRecord
+                            )
+                            when (retryTarget) {
+                                SwarmRetryRoutingPolicy.InterruptedRetryTarget.IN_MEMORY_SWARM -> {
+                                    val retry = matchingSwarmRetry!!
+                                    val timedOut = persistedRecord?.takeIf {
+                                        it.conversationId == interrupted.conversationId &&
+                                            it.userMessageId == interrupted.id
+                                    }?.stopReason == SwarmStopReason.BACKGROUND_TIMEOUT
+                                    InterruptedResponseCard(
+                                        title = if (timedOut) "Agent Swarm paused" else "Agent Swarm interrupted",
+                                        buttonText = "Retry Swarm",
+                                        enabled = swarmReadyKeysCount > 0 && !isSending && !isSwarmRunning,
+                                        disabledHint = if (swarmReadyKeysCount <= 0) {
+                                            "Add or enable a ready Gemini API key to retry in Agent Swarm."
+                                        } else null,
+                                        subtitle = if (retry.attachedDocuments.isNotEmpty()) {
+                                            "The Agent Map-Reduce run was interrupted. Retry with your attached documents without duplicating the message."
+                                        } else if (timedOut) {
+                                            "Android paused the background Agent Swarm run at the OS time limit. Retry in Agent Swarm without duplicating the message."
+                                        } else {
+                                            "The Agent Swarm run was interrupted. Retry in Agent Swarm without duplicating the message."
+                                        },
+                                        onRetry = {
+                                            generationOwner.retryFailedSwarmRun(
+                                                accountsOverride = accounts,
+                                                preferredAccountIdOverride = selectedAccountId,
+                                                onBackgroundServiceStart = { SwarmForegroundService.startSafely(appContext) }
+                                            )
+                                        }
+                                    )
+                                }
+                                SwarmRetryRoutingPolicy.InterruptedRetryTarget.PERSISTED_SWARM -> {
+                                    val record = persistedRecord!!
+                                    val timedOut = record.stopReason == SwarmStopReason.BACKGROUND_TIMEOUT
+                                    InterruptedResponseCard(
+                                        title = if (timedOut) "Agent Swarm paused" else "Agent Swarm interrupted",
+                                        buttonText = "Retry Swarm",
+                                        enabled = swarmReadyKeysCount > 0 && !isSending && !isSwarmRunning,
+                                        disabledHint = if (swarmReadyKeysCount <= 0) {
+                                            "Add or enable a ready Gemini API key to retry in Agent Swarm."
+                                        } else null,
+                                        subtitle = if (timedOut) {
+                                            "Android paused this Agent Swarm run at the OS time limit. Retry in Agent Swarm without duplicating the message."
+                                        } else {
+                                            "This Agent Swarm run did not finish before the app closed. Retry in Agent Swarm without duplicating the message."
+                                        },
+                                        onRetry = {
+                                            val recentTurns = messages.takeWhile { it.id != interrupted.id }
+                                                .takeLast(6).map { it.role to it.content }
+                                            val squadForRetry = record.customSquadId?.let { id ->
+                                                customSquads.firstOrNull { it.id == id }
+                                            }
+                                            generationOwner.retrySwarmFromPersistedRecord(
+                                                record = record,
+                                                baseConfig = swarmConfig,
+                                                accounts = accounts,
+                                                preferredAccountId = selectedAccountId,
+                                                activeChatModelId = selectedModelId,
+                                                recentChatTurns = recentTurns,
+                                                chatSystemInstruction = currentModelSettings?.systemInstruction.orEmpty(),
+                                                chatSafetySettings = currentModelSettings?.safetySettings.orEmpty(),
+                                                customAgentSafetySettings = customAgentSafetySettings,
+                                                customSquad = squadForRetry,
+                                                onBackgroundServiceStart = { SwarmForegroundService.startSafely(appContext) }
+                                            )
+                                        }
+                                    )
+                                }
+                                SwarmRetryRoutingPolicy.InterruptedRetryTarget.PERSISTED_MAP_REDUCE_REATTACH -> {
+                                    val record = persistedRecord!!
+                                    InterruptedResponseCard(
+                                        title = "Map-Reduce documents needed",
+                                        buttonText = "Open Agent",
+                                        enabled = !isSending && !isSwarmRunning,
+                                        subtitle = if (!record.documentSummaryLabel.isNullOrBlank()) {
+                                            "This Agent Map-Reduce run (${record.documentSummaryLabel}) was interrupted after restart. Re-attach your documents in Agent mode to retry."
+                                        } else {
+                                            "This Agent Map-Reduce run was interrupted after restart. Re-attach your documents in Agent mode to retry."
+                                        },
+                                        onRetry = {
+                                            workspaceWorldName = WorkspaceWorld.AGENT.name
+                                            generationOwner.retrySwarmFromPersistedRecord(
+                                                record = record,
+                                                baseConfig = swarmConfig,
+                                                accounts = accounts,
+                                                preferredAccountId = selectedAccountId,
+                                                activeChatModelId = selectedModelId,
+                                                recentChatTurns = emptyList(),
+                                                chatSystemInstruction = currentModelSettings?.systemInstruction.orEmpty(),
+                                                chatSafetySettings = currentModelSettings?.safetySettings.orEmpty(),
+                                                customAgentSafetySettings = customAgentSafetySettings
+                                            )
+                                        }
+                                    )
+                                }
+                                SwarmRetryRoutingPolicy.InterruptedRetryTarget.NORMAL_CHAT -> {
+                                    InterruptedResponseCard(
+                                        enabled = selectedAccountId != null && !isSending && !isSwarmRunning,
+                                        onRetry = { retryInterruptedMessage(interrupted) }
+                                    )
+                                }
                             }
                         }
 
@@ -3805,7 +3965,18 @@ fun MyAiApp(
                                             editingOriginalImageNames = originalImages.map { it.fileName }.toSet()
                                             editingOriginalDocumentNames = originalDocuments.map { it.fileName }.toSet()
                                         },
-                                        onRegenerate = { if (!isSwarmRunning) previousUserMessage?.let(::startRegenerating) },
+                                        onRegenerate = {
+                                            if (!isSwarmRunning && !isSending && !isPreparingSend) {
+                                                val swarmTrace = conversationSwarmTraces[message.id]
+                                                if (swarmTrace != null) {
+                                                    previousUserMessage?.let { userMsg ->
+                                                        generationOwner.requestSwarmRegenerateChoice(userMsg, message.id, swarmTrace)
+                                                    }
+                                                } else {
+                                                    previousUserMessage?.let(::startRegenerating)
+                                                }
+                                            }
+                                        },
                                         onShare = { sharedText ->
                                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                                 type = "text/plain"
@@ -3904,9 +4075,58 @@ fun MyAiApp(
                                     pendingSwarmPartial.conversationId == selectedConversationId
                                 ) {
                                     item(key = "swarm-partial-banner", contentType = "swarm-partial-banner") {
-                                        SwarmPartialFindingsBanner(partialMarkdown = pendingSwarmPartial.markdown,
+                                        val canRetryInMemory = pendingSwarmRetry?.conversationId == selectedConversationId
+                                        val persistedForBanner = generationOwner.persistedSwarmRetry.value?.takeIf {
+                                            it.conversationId == selectedConversationId && !it.requiresDocumentReattach
+                                        }
+                                        val retryAction: (() -> Unit)? = when {
+                                            canRetryInMemory -> {
+                                                {
+                                                    generationOwner.dismissSwarmPartial()
+                                                    generationOwner.retryFailedSwarmRun(
+                                                        accountsOverride = accounts,
+                                                        preferredAccountIdOverride = selectedAccountId,
+                                                        onBackgroundServiceStart = { SwarmForegroundService.startSafely(appContext) }
+                                                    )
+                                                }
+                                            }
+                                            persistedForBanner != null -> {
+                                                {
+                                                    generationOwner.dismissSwarmPartial()
+                                                    val recentTurns = messages.takeWhile {
+                                                        it.id != persistedForBanner.userMessageId
+                                                    }.takeLast(6).map { it.role to it.content }
+                                                    val squadForRetry = persistedForBanner.customSquadId?.let { id ->
+                                                        customSquads.firstOrNull { it.id == id }
+                                                    }
+                                                    generationOwner.retrySwarmFromPersistedRecord(
+                                                        record = persistedForBanner,
+                                                        baseConfig = swarmConfig,
+                                                        accounts = accounts,
+                                                        preferredAccountId = selectedAccountId,
+                                                        activeChatModelId = selectedModelId,
+                                                        recentChatTurns = recentTurns,
+                                                        chatSystemInstruction = currentModelSettings?.systemInstruction.orEmpty(),
+                                                        chatSafetySettings = currentModelSettings?.safetySettings.orEmpty(),
+                                                        customAgentSafetySettings = customAgentSafetySettings,
+                                                        customSquad = squadForRetry,
+                                                        onBackgroundServiceStart = { SwarmForegroundService.startSafely(appContext) }
+                                                    )
+                                                }
+                                            }
+                                            else -> null
+                                        }
+                                        SwarmPartialFindingsBanner(
+                                            partialMarkdown = pendingSwarmPartial.markdown,
+                                            subtitle = pendingSwarmPartial.subtitle,
                                             onSavePartial = { generationOwner.savePendingSwarmPartial() },
-                                            onDismiss = { generationOwner.dismissSwarmPartial() })
+                                            onDismiss = { generationOwner.dismissSwarmPartial() },
+                                            onRetrySwarm = retryAction,
+                                            retryEnabled = swarmReadyKeysCount > 0 && !isSending && !isSwarmRunning,
+                                            retryDisabledHint = if (swarmReadyKeysCount <= 0) {
+                                                "Add or enable a ready Gemini API key to retry in Agent Swarm."
+                                            } else null
+                                        )
                                     }
                                 }
                             }
@@ -3951,12 +4171,23 @@ fun MyAiApp(
                         ZunoAnimatedBannerSlot(visible = ttsError != null) {
                             ttsError?.let { ZunoStatusBanner(message = it, tone = ZunoBannerTone.ERROR, onDismiss = { ttsError = null }) }
                         }
-                        if (!isSending && retryContext != null && (generationErrorText != null || errorText != null)) {
+                        if (!isSending && !isSwarmRunning && retryContext != null &&
+                            retryContext?.conversationId == selectedConversationId &&
+                            (generationErrorText != null || errorText != null)
+                        ) {
+                            val isSwarmRetryForConversation =
+                                pendingSwarmRetry?.conversationId == selectedConversationId
                             RetryAndPartialActionsRow(
-                                showSavePartial = streamingText.isNotBlank() && !partialSaved,
+                                showSavePartial = !isSwarmRetryForConversation &&
+                                    streamingText.isNotBlank() && !partialSaved,
                                 onSavePartial = { generationOwner.savePartialResponse() },
+                                retryEnabled = if (isSwarmRetryForConversation) swarmReadyKeysCount > 0 else true,
+                                retryText = if (isSwarmRetryForConversation) "Retry Swarm" else "Retry",
+                                disabledHint = if (isSwarmRetryForConversation && swarmReadyKeysCount <= 0) {
+                                    "Add or enable a ready Gemini API key to retry in Agent Swarm."
+                                } else null,
                                 onRetry = {
-                                    if (pendingSwarmRetry?.conversationId == selectedConversationId) {
+                                    if (isSwarmRetryForConversation) {
                                         if (swarmReadyKeysCount > 0) {
                                             generationOwner.retryFailedSwarmRun(
                                                 accountsOverride = accounts,
@@ -4588,6 +4819,23 @@ fun MyAiApp(
     if (!showSettings) inspectedSwarmTrace?.let { trace ->
         SwarmTraceViewerSheet(trace = trace, onOpenUrl = openSafeExternalUrl,
             onDismiss = { inspectedSwarmTrace = null })
+    }
+
+    if (!showSettings) generationOwner.pendingSwarmRegenerateChoice.value?.let { choice ->
+        SwarmRegenerateChoiceDialog(
+            trace = choice.trace,
+            swarmReadyKeysCount = swarmReadyKeysCount,
+            canRegenerateInChat = selectedAccountId != null && !isSending && !isPreparingSend && !isSwarmRunning && !isForking,
+            onRegenerateWithSwarm = {
+                generationOwner.dismissSwarmRegenerateChoice()
+                startSwarmRegenerating(choice.userMessage, choice.trace)
+            },
+            onRegenerateInChat = {
+                generationOwner.dismissSwarmRegenerateChoice()
+                startRegenerating(choice.userMessage)
+            },
+            onDismiss = { generationOwner.dismissSwarmRegenerateChoice() }
+        )
     }
 
     val sheet = branchCompactionSheet
