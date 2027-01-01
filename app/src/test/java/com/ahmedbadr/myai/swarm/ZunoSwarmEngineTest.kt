@@ -197,7 +197,8 @@ class ZunoSwarmEngineTest {
         assertWebToolsDisabled(gateway)
         val gemmaGateway = FakeSwarmGateway()
         engine(gemmaGateway).execute(request(
-            accounts = accounts(3),            config = SwarmConfig(workerModelOverrideId = "gemma-4-26b-a4b-it", judgeModelOverrideId = judgeId),
+            accounts = accounts(3),
+            config = SwarmConfig(workerModelOverrideId = "gemma-4-26b-a4b-it", judgeModelOverrideId = judgeId),
             chatSafetySettings = listOf(ModelSafetySetting("HARM_CATEGORY_HARASSMENT", "BLOCK_LOW_AND_ABOVE"))
         ))
         assertTrue(gemmaGateway.calls.filter { it.modelId.startsWith("gemma") }.all { it.settings.safetySettings.isEmpty() })
@@ -401,7 +402,8 @@ class ZunoSwarmEngineTest {
                 engine(gateway, store).execute(
                     request(
                         recipe = SwarmRecipe.CUSTOM_SQUAD,
-                        accounts = accounts(4),                        config = SwarmConfig(workerModelOverrideId = "gemma-4-26b-a4b-it", judgeModelOverrideId = judgeId)
+                        accounts = accounts(4),
+                        config = SwarmConfig(workerModelOverrideId = "gemma-4-26b-a4b-it", judgeModelOverrideId = judgeId)
                     ).copy(customSquad = squad)
                 )
             }
@@ -600,7 +602,8 @@ class ZunoSwarmEngineTest {
             config = SwarmConfig(
                 recipe = SwarmRecipe.DEEP_RESEARCH,
                 workerModelOverrideId = workerId,
-                judgeModelOverrideId = judgeId,                includeRecentChatContext = false
+                judgeModelOverrideId = judgeId,
+                includeRecentChatContext = false
             ),
             recentChatTurns = listOf("user" to "Secret prior turn")
         ))
