@@ -4,15 +4,21 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -48,6 +55,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -123,7 +132,7 @@ internal fun ZunoAlertDialog(
                 }
             }
             Surface(
-                modifier = Modifier.fillMaxWidth(0.86f).widthIn(max = 340.dp),
+                modifier = Modifier.fillMaxWidth(0.88f).widthIn(max = 420.dp).imePadding(),
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(1.dp, ZunoDesignTokens.ElevatedMenuBorder),
@@ -141,21 +150,38 @@ internal fun ZunoAlertDialog(
                                 MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
                             } else {
                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                            }
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                (if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                                    .copy(alpha = 0.28f)
                             )
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
                         Spacer(Modifier.height(10.dp))
                     }
                     Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.height(10.dp))
                     CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
-                        text()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            text()
+                        }
                     }
                     Spacer(Modifier.height(20.dp))
                     Row(
@@ -210,8 +236,19 @@ internal fun PrivacyNoticeDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(disclosure)
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .toggleable(
+                            value = checked,
+                            role = Role.Checkbox,
+                            onValueChange = onCheckedChange
+                        )
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(checked = checked, onCheckedChange = null)
                     Text("Don’t show privacy notices again")
                 }
             }
@@ -266,6 +303,7 @@ internal fun RenameConversationDialog(
                 modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
                 label = { Text("Conversation name") },
                 trailingIcon = if (textFieldValue.text.isNotEmpty()) {
                     {
