@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -94,6 +95,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.max
+
+private fun TextStyle.tabularNums(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 internal fun clampLightboxOffset(
     offsetX: Float,
@@ -258,7 +261,7 @@ internal fun ImageAttachmentLightboxDialog(
                         Text(
                             formatBytes(image.sizeBytes),
                             color = Color.White.copy(alpha = 0.72f),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                            style = MaterialTheme.typography.labelSmall.tabularNums()
                         )
                     }
                     if (scaleAnim.value > 1.05f) {
@@ -415,7 +418,7 @@ internal fun DocumentAttachmentPreviewDialog(
                 HorizontalDivider(color = ZunoDesignTokens.HairlineDivider)
                 Box(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = if (document.category == DocumentAttachmentCategory.TEXT && textResult?.isSuccess == true) Alignment.TopStart else Alignment.Center
                 ) {
                     if (document.category == DocumentAttachmentCategory.TEXT) {
                         when {
