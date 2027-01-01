@@ -556,8 +556,14 @@ class ZunoSwarmEngineTest {
             ))
         }
         withTimeout(5_000L) { firstStarted.await() }
-        val running = engine.state.value.lanes.first { it.status == SwarmLaneStatus.RUNNING }
-        val queued = engine.state.value.lanes.first { it.status == SwarmLaneStatus.QUEUED }
+        val readyState = withTimeout(5_000L) {
+            engine.state.first { s ->
+                s.lanes.any { it.status == SwarmLaneStatus.RUNNING } &&
+                    s.lanes.any { it.status == SwarmLaneStatus.QUEUED }
+            }
+        }
+        val running = readyState.lanes.first { it.status == SwarmLaneStatus.RUNNING }
+        val queued = readyState.lanes.first { it.status == SwarmLaneStatus.QUEUED }
         assertTrue(engine.skipLane(queued.laneId))
         assertEquals(SwarmLaneStatus.SKIPPED, engine.state.value.lanes.single { it.laneId == queued.laneId }.status)
         releaseFirst.complete(Unit)
