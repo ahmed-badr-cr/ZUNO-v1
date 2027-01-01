@@ -217,6 +217,9 @@ internal class ZunoSwarmEngine(
         val job = activeLaneJobs[laneId]
         if (job != null) {
             job.cancel(CancellationException("Lane skipped by user"))
+            if (current != null) {
+                updateLane(current.copy(status = SwarmLaneStatus.SKIPPED, errorNote = "Skipped by user"))
+            }
             return true
         } else if (current?.status == SwarmLaneStatus.QUEUED) {
             updateLane(current.copy(status = SwarmLaneStatus.SKIPPED, errorNote = "Skipped by user"))
