@@ -1,5 +1,22 @@
 package com.ahmedbadr.myai
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextDirection
+import com.ahmedbadr.myai.ui.components.ZunoIconButton
+import com.ahmedbadr.myai.ui.components.ZunoTonalIconButton
+import com.ahmedbadr.myai.ui.components.ZunoSecondaryButton
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,6 +73,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -63,6 +81,7 @@ import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -128,6 +147,10 @@ internal fun zunoSwitchColors(): SwitchColors =
         disabledUncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         disabledUncheckedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
     )
+
+internal fun shouldUseWideSettingsActionRow(maxWidthDp: Int): Boolean = maxWidthDp >= 460
+
+private fun TextStyle.tabularNums(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 internal enum class SettingsTab(val label: String) {
     API_QUOTA("API & Quota"),
@@ -217,6 +240,8 @@ internal fun SettingsScreen(
 ) {
     var accountMenuExpanded by remember { mutableStateOf(false) }
     var accountButtonWidthPx by remember { mutableIntStateOf(0) }
+    val chevronRotation by animateFloatAsState(if (accountMenuExpanded) 180f else 0f, tween(160), label = "accountMenuChevron")
+    val dropdownMaxHeight = (LocalConfiguration.current.screenHeightDp * 0.45f).dp.coerceIn(260.dp, 480.dp)
     var selectedTab by rememberSaveable { mutableStateOf(initialTab) }
     LaunchedEffect(initialTab) { selectedTab = initialTab }
     val apiTabScroll = rememberScrollState()
@@ -226,12 +251,7 @@ internal fun SettingsScreen(
 
     Column(modifier = modifier) {
         Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))) {
-                androidx.compose.material3.IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to chat", tint = MaterialTheme.colorScheme.onSurface)
-                }
-            }
+            ZunoIconButton(onClick = onBack, icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to chat")
             Column(Modifier.weight(1f)) {
                 Text("Settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
                 Text("Manage API accounts & model behavior", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -243,18 +263,18 @@ internal fun SettingsScreen(
             Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 SettingsTab.entries.forEach { tab ->
                     val active = selectedTab == tab
-                    Surface(Modifier.weight(1f).clickable { selectedTab = tab },
-                        shape = com.ahmedbadr.myai.ui.theme.ZunoDesignTokens.PillShape,
-                        color = if (active) com.ahmedbadr.myai.ui.theme.ZunoDesignTokens.CtaPrimaryContainer else Color.Transparent) {
+                    val tabBgColor by animateColorAsState(if (active) ZunoDesignTokens.CtaPrimaryContainer else Color.Transparent, tween(160), label = "settingsTabContainer")
+                    val tabTextColor by animateColorAsState(if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, tween(160), label = "settingsTabText")
+                    Surface(onClick = { selectedTab = tab }, modifier = Modifier.weight(1f), shape = ZunoDesignTokens.PillShape, color = tabBgColor) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                             if (tab == SettingsTab.MODEL_SAFETY && hasUnsavedModelChanges) {
-                                Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFF59E0B)))
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(ZunoDesignTokens.StatusWarning))
                                 Spacer(Modifier.width(5.dp))
                             }
                             Text(tab.label, style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                color = tabTextColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -286,7 +306,7 @@ internal fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (selectedAccount != null) Color(0xFF34D399) else MaterialTheme.colorScheme.error))
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (selectedAccount != null) ZunoDesignTokens.StatusSuccess else MaterialTheme.colorScheme.error))
                     Text(
                         selectedAccount?.let { "Selected: ${it.accountLabel} · ${it.projectLabel}" } ?: "No API account selected",
                         style = MaterialTheme.typography.bodySmall,
@@ -303,16 +323,19 @@ internal fun SettingsScreen(
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
                     ) {
-                        Text("Choose account", maxLines = 1)
+                        Text(selectedAccount?.let { "${it.accountLabel} · ${it.projectLabel}" } ?: "Choose account",
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Content))
                         Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null,
+                            modifier = Modifier.size(18.dp).rotate(chevronRotation), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     ZunoElevatedDropdownMenu(
                         expanded = accountMenuExpanded,
                         onDismissRequest = { accountMenuExpanded = false },
                         modifier = Modifier.then(if (accountButtonWidthPx > 0) Modifier.width(with(LocalDensity.current) {
                             accountButtonWidthPx.toDp()
-                        }) else Modifier).heightIn(max = 320.dp)
+                        }) else Modifier).heightIn(max = dropdownMaxHeight)
                     ) {
                         accounts.forEach { account ->
                             val isSelected = account.id == selectedAccountId
@@ -340,28 +363,34 @@ internal fun SettingsScreen(
                 )
             }
             if (selectedAccountId != null) {
-                OutlinedButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !isBusy,
-                    onClick = onUpdateAccountKey,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
-                ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Update selected API key")
-                }
-                OutlinedButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !isBusy,
-                    onClick = onDeleteAccount,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = if (!isBusy) 0.55f else 0.25f)),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.22f), contentColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Delete selected API account")
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val useWideActions = shouldUseWideSettingsActionRow(maxWidth.value.toInt())
+                    val updateAction: @Composable (Modifier) -> Unit = { actionModifier ->
+                        ZunoSecondaryButton("Update selected API key", onUpdateAccountKey, modifier = actionModifier, enabled = !isBusy, icon = Icons.Rounded.Edit)
+                    }
+                    val deleteAction: @Composable (Modifier) -> Unit = { actionModifier ->
+                        OutlinedButton(
+                            modifier = actionModifier, enabled = !isBusy, onClick = onDeleteAccount,
+                            shape = ZunoDesignTokens.PillShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = if (!isBusy) 0.55f else 0.25f)),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.22f), contentColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Delete selected API account", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (useWideActions) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            updateAction(Modifier.weight(1f))
+                            deleteAction(Modifier.weight(1f))
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            updateAction(Modifier.fillMaxWidth())
+                            deleteAction(Modifier.fillMaxWidth())
+                        }
+                    }
                 }
             }
         }
@@ -384,6 +413,10 @@ internal fun SettingsScreen(
             val visibleAccounts = remember(poolHealthAccounts, selectedFilter) {
                 filterPoolHealthAccounts(poolHealthAccounts, selectedFilter)
             }
+            val summaryScrollState = rememberScrollState()
+            val filterScrollState = rememberScrollState()
+            val fadeColor = MaterialTheme.colorScheme.surfaceContainer
+            val accountsChevronRotation by animateFloatAsState(if (accountsSectionExpanded) 180f else 0f, tween(180), label = "poolAccountsChevron")
 
             ZunoSettingsCard {
                 ZunoSectionHeader(
@@ -391,32 +424,36 @@ internal fun SettingsScreen(
                     title = "API Pool Health",
                     subtitle = "Tracked separately per account and model."
                 )
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PoolSummaryPill("Total", overview.totalAccounts, MaterialTheme.colorScheme.primary)
-                    PoolSummaryPill("Ready", overview.readyAccounts, Color(0xFF34D399))
-                    PoolSummaryPill("Cooldown", overview.cooldownAccounts, Color(0xFFFBBF24))
-                    PoolSummaryPill("Error", overview.errorAccounts, MaterialTheme.colorScheme.error)
+                Box(Modifier.fillMaxWidth().drawWithContent {
+                    drawContent()
+                    val fadeWidth = 16.dp.toPx().coerceAtMost(size.width / 2f)
+                    if (summaryScrollState.canScrollBackward) {
+                        drawRect(Brush.horizontalGradient(listOf(fadeColor, Color.Transparent), 0f, fadeWidth), size = Size(fadeWidth, size.height))
+                    }
+                    if (summaryScrollState.canScrollForward) {
+                        drawRect(Brush.horizontalGradient(listOf(Color.Transparent, fadeColor), size.width - fadeWidth, size.width),
+                            topLeft = Offset(size.width - fadeWidth, 0f), size = Size(fadeWidth, size.height))
+                    }
+                }) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(summaryScrollState), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PoolSummaryPill("Total", overview.totalAccounts, MaterialTheme.colorScheme.primary)
+                        PoolSummaryPill("Ready", overview.readyAccounts, ZunoDesignTokens.StatusSuccess)
+                        PoolSummaryPill("Cooldown", overview.cooldownAccounts, ZunoDesignTokens.StatusWarning)
+                        PoolSummaryPill("Error", overview.errorAccounts, MaterialTheme.colorScheme.error)
+                    }
                 }
                 if (overview.resettableAccounts > 0 && onResetAllAccountCooldowns != null) {
-                    OutlinedButton(
+                    ZunoSecondaryButton(
+                        text = "Reset all cooldowns (${overview.resettableAccounts})",
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !isBusy,
                         onClick = onResetAllAccountCooldowns,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Reset all cooldowns (${overview.resettableAccounts})")
-                    }
+                        icon = Icons.Rounded.RestartAlt
+                    )
                 }
                 Surface(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        accountsSectionExpanded = !accountsSectionExpanded
-                    },
+                    onClick = { accountsSectionExpanded = !accountsSectionExpanded },
+                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -433,26 +470,32 @@ internal fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Icon(
-                            if (accountsSectionExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            Icons.Rounded.ExpandMore,
                             contentDescription = null,
+                            modifier = Modifier.rotate(accountsChevronRotation),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                if (accountsSectionExpanded) {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        PoolFilterChip("All (${overview.totalAccounts})", selectedFilter == PoolHealthFilter.ALL) {
-                            selectedFilter = PoolHealthFilter.ALL
+                AnimatedVisibility(visible = accountsSectionExpanded) {
+                    Box(Modifier.fillMaxWidth().drawWithContent {
+                        drawContent()
+                        val fadeWidth = 16.dp.toPx().coerceAtMost(size.width / 2f)
+                        if (filterScrollState.canScrollBackward) {
+                            drawRect(Brush.horizontalGradient(listOf(fadeColor, Color.Transparent), 0f, fadeWidth), size = Size(fadeWidth, size.height))
                         }
-                        PoolFilterChip(
-                            "Issues (${overview.cooldownAccounts + overview.errorAccounts})",
-                            selectedFilter == PoolHealthFilter.ISSUES_ONLY
-                        ) { selectedFilter = PoolHealthFilter.ISSUES_ONLY }
-                        PoolFilterChip("Ready (${overview.readyAccounts})", selectedFilter == PoolHealthFilter.READY_ONLY) {
-                            selectedFilter = PoolHealthFilter.READY_ONLY
+                        if (filterScrollState.canScrollForward) {
+                            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, fadeColor), size.width - fadeWidth, size.width),
+                                topLeft = Offset(size.width - fadeWidth, 0f), size = Size(fadeWidth, size.height))
+                        }
+                    }) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(filterScrollState), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ZunoSelectablePill("All (${overview.totalAccounts})", selectedFilter == PoolHealthFilter.ALL,
+                                onClick = { selectedFilter = PoolHealthFilter.ALL })
+                            ZunoSelectablePill("Issues (${overview.cooldownAccounts + overview.errorAccounts})", selectedFilter == PoolHealthFilter.ISSUES_ONLY,
+                                onClick = { selectedFilter = PoolHealthFilter.ISSUES_ONLY })
+                            ZunoSelectablePill("Ready (${overview.readyAccounts})", selectedFilter == PoolHealthFilter.READY_ONLY,
+                                onClick = { selectedFilter = PoolHealthFilter.READY_ONLY })
                         }
                     }
                     if (visibleAccounts.isEmpty()) {
@@ -464,8 +507,8 @@ internal fun SettingsScreen(
                     }
                     visibleAccounts.forEach { account ->
                         val accountAccentColor = when (account.severity) {
-                            PoolAccountSeverity.READY -> Color(0xFF34D399)
-                            PoolAccountSeverity.COOLDOWN -> Color(0xFFFBBF24)
+                            PoolAccountSeverity.READY -> ZunoDesignTokens.StatusSuccess
+                            PoolAccountSeverity.COOLDOWN -> ZunoDesignTokens.StatusWarning
                             PoolAccountSeverity.ERROR -> MaterialTheme.colorScheme.error
                         }
                         val accountSeverityLabel = when (account.severity) {
@@ -481,14 +524,12 @@ internal fun SettingsScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                         ) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val accountExpanded = account.accountId in expandedAccountIds
+                                val accountChevronRotation by animateFloatAsState(if (accountExpanded) 180f else 0f, tween(180), label = "poolAccountChevron")
                                 Row(
                                     Modifier.fillMaxWidth().then(
-                                        if (isLargePool) Modifier.clickable {
-                                            expandedAccountIds = if (account.accountId in expandedAccountIds) {
-                                                expandedAccountIds - account.accountId
-                                            } else {
-                                                expandedAccountIds + account.accountId
-                                            }
+                                        if (isLargePool) Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                                            expandedAccountIds = if (accountExpanded) expandedAccountIds - account.accountId else expandedAccountIds + account.accountId
                                         } else Modifier
                                     ),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -524,20 +565,20 @@ internal fun SettingsScreen(
                                         ) { Text("Reset cooldowns") }
                                     }
                                     if (isLargePool) {
-                                        Icon(
-                                            if (showModelRows) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        Icon(Icons.Rounded.ExpandMore,
                                             contentDescription = if (showModelRows) "Hide model details" else "Show model details",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                            modifier = Modifier.rotate(accountChevronRotation),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
-                                if (showModelRows) {
+                                AnimatedVisibility(visible = showModelRows) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     account.rows.forEachIndexed { index, row ->
                                         if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
                                         val statusText = formatPoolStatusLabel(row.health, poolHealthNowMillis)
                                         val statusColor = when (row.health.state) {
-                                            ApiPoolAccountStatus.READY -> Color(0xFF34D399)
-                                            ApiPoolAccountStatus.RATE_LIMITED, ApiPoolAccountStatus.COOLING_DOWN -> Color(0xFFFBBF24)
+                                            ApiPoolAccountStatus.READY -> ZunoDesignTokens.StatusSuccess
+                                            ApiPoolAccountStatus.RATE_LIMITED, ApiPoolAccountStatus.COOLING_DOWN -> ZunoDesignTokens.StatusWarning
                                             ApiPoolAccountStatus.INVALID_KEY, ApiPoolAccountStatus.DAILY_QUOTA_EXCEEDED -> MaterialTheme.colorScheme.error
                                         }
                                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -546,7 +587,7 @@ internal fun SettingsScreen(
                                                 Surface(shape = RoundedCornerShape(50), color = statusColor.copy(alpha = 0.14f)) {
                                                     Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                                                         Box(Modifier.size(6.dp).clip(CircleShape).background(statusColor))
-                                                        Text(statusText, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = statusColor)
+                                                        Text(statusText, style = MaterialTheme.typography.labelSmall.tabularNums(), fontWeight = FontWeight.SemiBold, color = statusColor)
                                                     }
                                                 }
                                             }
@@ -557,19 +598,20 @@ internal fun SettingsScreen(
                                                         append("Today: ${row.usage.requestsToday} · 1m: ${row.usage.requestsLastMinute} · OK: ${row.health.successes} · ")
                                                     }
                                                     withStyle(SpanStyle(
-                                                        color = if (row.health.failures > 0) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        color = if (row.health.failures > 0) ZunoDesignTokens.StatusWarning else MaterialTheme.colorScheme.onSurfaceVariant,
                                                         fontWeight = if (row.health.failures > 0) FontWeight.SemiBold else FontWeight.Normal
                                                     )) { append("Fail: ${row.health.failures}") }
                                                     if (lastHttpSuffix.isNotEmpty()) {
                                                         withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(" · ") }
-                                                        withStyle(SpanStyle(color = Color(0xFFF87171), fontWeight = FontWeight.SemiBold)) {
+                                                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)) {
                                                             append("Last HTTP ${row.health.lastHttpStatus}")
                                                         }
                                                     }
                                                 },
-                                                style = MaterialTheme.typography.labelSmall
+                                                style = MaterialTheme.typography.labelSmall.tabularNums()
                                             )
                                         }
+                                    }
                                     }
                                 }
                             }
@@ -614,7 +656,7 @@ internal fun SettingsScreen(
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(
@@ -651,21 +693,28 @@ internal fun SettingsScreen(
                 Box(Modifier.weight(1f)) {
                     SettingDropdown("Read-aloud voice (TTS)", GeminiTtsClient.resolveVoice(ttsVoice), GeminiTtsClient.VOICE_OPTIONS, onTtsVoiceChange)
                 }
-                androidx.compose.material3.IconButton(
-                    modifier = Modifier.size(40.dp),
-                    enabled = isTtsPreviewPlaying || (canPreviewTtsVoice && !isTtsPreviewLoading),
-                    onClick = onToggleTtsVoicePreview
-                ) {
+                val ttsPreviewAccent by animateColorAsState(
+                    targetValue = if (isTtsPreviewPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(160),
+                    label = "ttsPreviewAccent"
+                )
+                Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                    ZunoTonalIconButton(
+                        modifier = Modifier,
+                        enabled = isTtsPreviewPlaying || (canPreviewTtsVoice && !isTtsPreviewLoading),
+                        onClick = onToggleTtsVoicePreview,
+                        icon = if (isTtsPreviewPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isTtsPreviewPlaying) "Stop voice preview" else "Preview voice",
+                        accentColor = ttsPreviewAccent,
+                        size = 42.dp,
+                        iconSize = 20.dp
+                    )
                     if (isTtsPreviewLoading) androidx.compose.material3.CircularProgressIndicator(
                         modifier = Modifier.size(18.dp), strokeWidth = 2.dp
-                    ) else Icon(if (isTtsPreviewPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isTtsPreviewPlaying) "Stop voice preview" else "Preview voice",
-                        modifier = Modifier.size(20.dp))
+                    )
                 }
             }
-            ttsPreviewError?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            }
+            ttsPreviewError?.takeIf { it.isNotBlank() }?.let { SettingsInlineErrorBanner(it) }
             Text(
                 "Used when reading assistant replies aloud (${GeminiTtsClient.MODEL_ID}).",
                 style = MaterialTheme.typography.bodySmall,
@@ -678,16 +727,13 @@ internal fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (privacyNoticesSuppressed) {
-                OutlinedButton(
+                ZunoSecondaryButton(
+                    text = "Restore privacy notices",
                     modifier = Modifier.fillMaxWidth(),
+                    enabled = !isBusy,
                     onClick = onRestorePrivacyNotices,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Restore privacy notices")
-                }
+                    icon = Icons.Rounded.RestartAlt
+                )
             }
         }
 
@@ -699,7 +745,7 @@ internal fun SettingsScreen(
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(
@@ -737,7 +783,7 @@ internal fun SettingsScreen(
             ) {
                 CONTEXT_WORKING_CEILING_OPTIONS.forEach { ceiling ->
                     ZunoSelectablePill(
-                        label = "${ceiling / 1_000}K",
+                        label = formatWorkingCeilingLabel(ceiling),
                         selected = contextWorkingCeiling == ceiling,
                         onClick = { onContextWorkingCeilingChange(ceiling) },
                         modifier = Modifier.weight(1f)
@@ -772,12 +818,13 @@ internal fun SettingsScreen(
             }
         }
         AnimatedVisibility(visible = hasUnsavedModelChanges) {
-            Surface(Modifier.fillMaxWidth().padding(top = 8.dp), shape = MaterialTheme.shapes.medium,
+            Surface(Modifier.fillMaxWidth().navigationBarsPadding().padding(top = 8.dp, bottom = 10.dp), shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)), shadowElevation = 6.dp) {
+                border = BorderStroke(1.dp, ZunoDesignTokens.StatusWarning.copy(alpha = 0.45f)), shadowElevation = 6.dp) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(ZunoDesignTokens.StatusWarning))
                         Icon(Icons.Rounded.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                         Text("Unsaved model changes", style = MaterialTheme.typography.labelMedium)
                     }
@@ -788,6 +835,30 @@ internal fun SettingsScreen(
                         }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 7.dp))
                 }
             }
+        }
+    }
+}
+
+internal fun formatWorkingCeilingLabel(ceilingTokens: Int): String {
+    val safeK = (ceilingTokens.coerceAtLeast(1_000)) / 1_000
+    return "${safeK}K"
+}
+
+@Composable
+private fun SettingsInlineErrorBanner(message: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+            Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
     }
 }
@@ -814,6 +885,7 @@ internal fun AddApiAccountDialog(
                     value = label,
                     modifier = Modifier.fillMaxWidth(),
                     onValueChange = { label = it },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
                     label = { Text("Account name") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -823,6 +895,7 @@ internal fun AddApiAccountDialog(
                     value = project,
                     modifier = Modifier.fillMaxWidth(),
                     onValueChange = { project = it },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
                     label = { Text("Project name") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -849,7 +922,7 @@ internal fun AddApiAccountDialog(
                     shape = RoundedCornerShape(14.dp),
                     colors = zunoOutlinedTextFieldColors()
                 )
-                errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                errorMessage?.takeIf { it.isNotBlank() }?.let { SettingsInlineErrorBanner(it) }
             }
         },
         confirmButton = {
@@ -908,7 +981,7 @@ internal fun UpdateApiKeyDialog(
                     shape = RoundedCornerShape(14.dp),
                     colors = zunoOutlinedTextFieldColors()
                 )
-                errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                errorMessage?.takeIf { it.isNotBlank() }?.let { SettingsInlineErrorBanner(it) }
             }
         },
         confirmButton = {
@@ -954,29 +1027,7 @@ private fun PoolSummaryPill(label: String, count: Int, accentColor: Color) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.Medium)
-            Text(count.toString(), style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.Bold)
+            Text(count.toString(), style = MaterialTheme.typography.labelSmall.tabularNums(), color = accentColor, fontWeight = FontWeight.Bold)
         }
     }
 }
-
-@Composable
-private fun PoolFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        modifier = Modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(50),
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            1.dp,
-            if (selected) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-        )
-    ) {
-        Text(
-            label,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-

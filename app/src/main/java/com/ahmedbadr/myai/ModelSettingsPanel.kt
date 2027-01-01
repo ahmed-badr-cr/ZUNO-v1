@@ -2,28 +2,28 @@ package com.ahmedbadr.myai
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,16 +32,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.ahmedbadr.myai.gemini.ModelCapability
 import com.ahmedbadr.myai.gemini.ModelCapabilityRegistry
 import com.ahmedbadr.myai.gemini.ModelGenerationSettings
 import com.ahmedbadr.myai.gemini.ModelSafetySetting
+import com.ahmedbadr.myai.ui.components.ZunoPrimaryButton
 import com.ahmedbadr.myai.ui.components.ZunoSafetyCatalog
 import com.ahmedbadr.myai.ui.components.ZunoSafetyDropdown
+import com.ahmedbadr.myai.ui.components.ZunoSecondaryButton
 import com.ahmedbadr.myai.ui.components.ZunoSettingDropdown
-import com.ahmedbadr.myai.ui.components.ZunoPrimaryButton
+import com.ahmedbadr.myai.ui.components.ZunoIconButton
+import com.ahmedbadr.myai.ui.theme.ZunoDesignTokens
+
+internal fun formatSystemInstructionCharCount(length: Int): String {
+    val safe = length.coerceAtLeast(0)
+    return if (safe == 1) "1 char" else "$safe chars"
+}
 
 internal fun maxOutputTokenOptions(
     capability: ModelCapability,
@@ -129,6 +141,8 @@ internal fun SettingDropdown(label: String, value: String, options: List<Pair<St
     ZunoSettingDropdown(label = label, value = value, options = options, onSelect = onSelect)
 }
 
+private fun TextStyle.tabularNums(): TextStyle = copy(fontFeatureSettings = "tnum")
+
 @Composable
 internal fun ModelSettingsPanel(
     capability: ModelCapability,
@@ -154,9 +168,26 @@ internal fun ModelSettingsPanel(
     val safetyMap = safetySettings.associate { it.category to it.threshold }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
     var showInstructionEditor by remember { mutableStateOf(false) }
+
     ZunoSettingsCard {
         ZunoSectionHeader(icon = Icons.Rounded.Tune, title = "Generation settings", subtitle = capability.displayName)
-        capability.availabilityNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        capability.availabilityNote?.takeIf { it.isNotBlank() }?.let { note ->
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
         if (capability.supportsThinking) {
             SettingDropdown("Thinking level", thinkingLevel, capability.thinkingLevels.map { it to it.replaceFirstChar(Char::uppercase) }, onThinkingLevelChange)
         } else if (capability.supportsThinkingBudget) {
@@ -189,31 +220,42 @@ internal fun ModelSettingsPanel(
         if (capability.supportsSampling) {
             SettingDropdown("Creativity", creativity, listOf("precise" to "Precise", "balanced" to "Balanced", "creative" to "Creative"), onCreativityChange)
             Text("Creativity maps to the sampling control supported by this model.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else Text("Creativity: managed automatically by Google for this model.", style = MaterialTheme.typography.bodySmall)
+        } else {
+            Text("Creativity: managed automatically by Google for this model.", style = MaterialTheme.typography.bodySmall)
+        }
         if (capability.supportsSystemInstruction) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("System Instruction", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                IconButton(onClick = { showInstructionEditor = true }) {
-                    Icon(Icons.Rounded.OpenInFull, contentDescription = "Expand system instruction editor", modifier = Modifier.size(18.dp))
-                }
+                ZunoIconButton(
+                    onClick = { showInstructionEditor = true },
+                    icon = Icons.Rounded.OpenInFull,
+                    contentDescription = "Expand system instruction editor",
+                    size = 40.dp
+                )
             }
             OutlinedTextField(
-                value = systemInstruction, onValueChange = onSystemInstructionChange,
+                value = systemInstruction,
+                onValueChange = onSystemInstructionChange,
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Set the assistant's role, tone, and behavior") },
-                supportingText = { Text("${systemInstruction.length} chars") },
-                minLines = 3, maxLines = 7,
+                supportingText = { Text(formatSystemInstructionCharCount(systemInstruction.length), style = MaterialTheme.typography.labelSmall.tabularNums()) },
+                minLines = 3,
+                maxLines = 7,
                 shape = RoundedCornerShape(14.dp),
-                colors = zunoOutlinedTextFieldColors()
+                colors = zunoOutlinedTextFieldColors(),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content)
             )
         }
-        if (capability.supportsSafetySettings) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                Text("Safety Settings", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            }
-            Text("Choose a filtering threshold independently for each category. Google's core safety protections remain active.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+
+    if (capability.supportsSafetySettings) {
+        ZunoSettingsCard {
+            ZunoSectionHeader(icon = Icons.Rounded.Shield, title = "Safety Settings")
+            Text(
+                "Choose a filtering threshold independently for each category. Google's core safety protections remain active.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             ZunoSafetyCatalog.categories.forEach { category ->
                 ZunoSafetyDropdown(
                     label = category.label,
@@ -225,28 +267,85 @@ internal fun ModelSettingsPanel(
                     }
                 )
             }
-            Text("Less restrictive settings may be subject to Google review or project restrictions.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else Text("Custom Gemini safety filters are not exposed for this model.", style = MaterialTheme.typography.bodySmall)
-        errorMessage?.let { ZunoStatusBanner(message = it, tone = ZunoBannerTone.ERROR, onDismiss = onDismissError) }
-        ZunoPrimaryButton(
-            text = "Save model settings",
+            Text(
+                "Less restrictive settings may be subject to Google review or project restrictions.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    } else {
+        Text("Custom Gemini safety filters are not exposed for this model.", style = MaterialTheme.typography.bodySmall)
+    }
+
+    errorMessage?.takeIf { it.isNotBlank() }?.let { message ->
+        Surface(
             modifier = Modifier.fillMaxWidth(),
-            enabled = hasUnsavedChanges && isModelSettingsDraftValid(capability, thinkingLevel, maxOutputTokens, thinkingBudget),
-            onClick = {
-                buildModelGenerationSettingsFromDraft(capability, thinkingLevel, maxOutputTokens, thinkingBudget, systemInstruction, creativity, safetySettings)?.let(onSave)
-            },
-            icon = Icons.Rounded.Save
-        )
-        if (onResetToDefaults != null) {
-            OutlinedButton(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { showResetConfirmDialog = true },
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Reset model to defaults")
+                Text(message, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                if (onDismissError != null) {
+                    ZunoIconButton(
+                        onClick = onDismissError,
+                        icon = Icons.Rounded.Close,
+                        contentDescription = "Dismiss error",
+                        size = 32.dp,
+                        iconSize = 16.dp
+                    )
+                }
+            }
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val wide = shouldUseWideSettingsActionRow(maxWidth.value.toInt()) && onResetToDefaults != null
+        if (wide) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ZunoSecondaryButton(
+                    text = "Reset model to defaults",
+                    onClick = { showResetConfirmDialog = true },
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Rounded.RestartAlt
+                )
+                ZunoPrimaryButton(
+                    text = "Save model settings",
+                    onClick = {
+                        buildModelGenerationSettingsFromDraft(capability, thinkingLevel, maxOutputTokens, thinkingBudget, systemInstruction, creativity, safetySettings)?.let(onSave)
+                    },
+                    modifier = Modifier.weight(1f),
+                    enabled = hasUnsavedChanges && isModelSettingsDraftValid(capability, thinkingLevel, maxOutputTokens, thinkingBudget),
+                    icon = Icons.Rounded.Save
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (onResetToDefaults != null) {
+                    ZunoSecondaryButton(
+                        text = "Reset model to defaults",
+                        onClick = { showResetConfirmDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = Icons.Rounded.RestartAlt
+                    )
+                }
+                ZunoPrimaryButton(
+                    text = "Save model settings",
+                    onClick = {
+                        buildModelGenerationSettingsFromDraft(capability, thinkingLevel, maxOutputTokens, thinkingBudget, systemInstruction, creativity, safetySettings)?.let(onSave)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = hasUnsavedChanges && isModelSettingsDraftValid(capability, thinkingLevel, maxOutputTokens, thinkingBudget),
+                    icon = Icons.Rounded.Save
+                )
             }
         }
     }
@@ -269,21 +368,61 @@ internal fun ModelSettingsPanel(
     }
 
     if (showInstructionEditor && capability.supportsSystemInstruction) {
-        Dialog(onDismissRequest = { showInstructionEditor = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            ZunoSettingsCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text("System Instruction", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text(capability.displayName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(
-                    value = systemInstruction,
-                    onValueChange = onSystemInstructionChange,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp),
-                    minLines = 8,
-                    maxLines = 16,
-                    supportingText = { Text("${systemInstruction.length} chars") },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = zunoOutlinedTextFieldColors()
-                )
-                ZunoPrimaryButton(text = "Done", onClick = { showInstructionEditor = false }, modifier = Modifier.fillMaxWidth())
+        Dialog(
+            onDismissRequest = { showInstructionEditor = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 540.dp).imePadding(),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, ZunoDesignTokens.ElevatedBorder)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("System Instruction", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text(capability.displayName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        ZunoIconButton(
+                            onClick = { showInstructionEditor = false },
+                            icon = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            size = 40.dp
+                        )
+                    }
+                    HorizontalDivider(color = ZunoDesignTokens.HairlineDivider)
+                    OutlinedTextField(
+                        value = systemInstruction,
+                        onValueChange = onSystemInstructionChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 8,
+                        maxLines = 16,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = zunoOutlinedTextFieldColors(),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            formatSystemInstructionCharCount(systemInstruction.length),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelSmall.tabularNums(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        ZunoPrimaryButton(text = "Done", onClick = { showInstructionEditor = false })
+                    }
+                }
             }
         }
     }
