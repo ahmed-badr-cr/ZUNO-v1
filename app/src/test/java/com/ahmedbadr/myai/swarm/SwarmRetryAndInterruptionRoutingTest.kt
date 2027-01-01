@@ -86,34 +86,33 @@ class SwarmRetryAndInterruptionRoutingTest {
             recipe = SwarmRecipe.MAP_REDUCE,
             requiresDocumentReattach = true
         )
-        val target = SwarmRetryRoutingPolicy.InterruptedRetryTarget
 
         assertEquals(
-            target.IN_MEMORY_SWARM,
+            SwarmRetryRoutingPolicy.InterruptedRetryTarget.IN_MEMORY_SWARM,
             SwarmRetryRoutingPolicy.resolveInterruptedRetryTarget("conv-1", "message-1", true, null)
         )
         assertEquals(
-            target.IN_MEMORY_SWARM,
+            SwarmRetryRoutingPolicy.InterruptedRetryTarget.IN_MEMORY_SWARM,
             SwarmRetryRoutingPolicy.resolveInterruptedRetryTarget("conv-1", "message-1", true, mapReduceRecord)
         )
         assertEquals(
-            target.PERSISTED_SWARM,
+            SwarmRetryRoutingPolicy.InterruptedRetryTarget.PERSISTED_SWARM,
             SwarmRetryRoutingPolicy.resolveInterruptedRetryTarget("conv-1", "message-1", false, normalRecord)
         )
         assertEquals(
-            target.PERSISTED_MAP_REDUCE_REATTACH,
+            SwarmRetryRoutingPolicy.InterruptedRetryTarget.PERSISTED_MAP_REDUCE_REATTACH,
             SwarmRetryRoutingPolicy.resolveInterruptedRetryTarget("conv-1", "message-1", false, mapReduceRecord)
         )
         assertEquals(
-            target.NORMAL_CHAT,
+            SwarmRetryRoutingPolicy.InterruptedRetryTarget.NORMAL_CHAT,
             SwarmRetryRoutingPolicy.resolveInterruptedRetryTarget("conv-1", "message-1", false, null)
         )
         assertEquals(
-            target.NORMAL_CHAT,
+            SwarmRetryRoutingPolicy.InterruptedRetryTarget.NORMAL_CHAT,
             SwarmRetryRoutingPolicy.resolveInterruptedRetryTarget("conv-1", "message-1", false, normalRecord.copy(conversationId = "other"))
         )
         assertEquals(
-            target.NORMAL_CHAT,
+            SwarmRetryRoutingPolicy.InterruptedRetryTarget.NORMAL_CHAT,
             SwarmRetryRoutingPolicy.resolveInterruptedRetryTarget("conv-1", "message-1", false, normalRecord.copy(userMessageId = "other"))
         )
     }
