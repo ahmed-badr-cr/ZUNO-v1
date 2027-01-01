@@ -851,13 +851,15 @@ internal class ZunoSwarmEngine(
                         updateLane(lane)
                         while (true) {
                             try {
+                                var requestAcceptedForAttempt = false
                                 val result = gateway.generateDetailed(
                                     modelId = model.id,
                                     apiKey = apiKey,
                                     turns = listOf(GeminiTurn("user", prompt)),
                                     settings = settings,
                                     onRequestAccepted = {
-                                        if (!acceptedByServer) {
+                                        if (!requestAcceptedForAttempt) {
+                                            requestAcceptedForAttempt = true
                                             acceptedByServer = true
                                             gateway.recordRequest(acquired.account.id, model.id)
                                             acceptedCalls.incrementAndGet()
@@ -885,6 +887,7 @@ internal class ZunoSwarmEngine(
                                     updateLane(lane)
                                     return SwarmWorkerResult(laneId, "", status = SwarmLaneStatus.FILTERED_SAFETY)
                                 }
+                                if (result.text.isBlank()) throw IllegalStateException("Worker returned an empty response.")
                                 val sources = result.grounding?.sources.orEmpty().map { source ->
                                     SwarmGroundingSource(
                                         title = source.title,
@@ -967,6 +970,11 @@ internal class ZunoSwarmEngine(
     ): List<SwarmWorkerResult> {
         val parentRunJob = currentCoroutineContext().job
         val semaphore = Semaphore(concurrency.coerceAtLeast(1))
+        tasks.forEach { task ->
+            val initialStatus = if (task.id in skippedLaneIds) SwarmLaneStatus.SKIPPED else SwarmLaneStatus.QUEUED
+            val initialNote = if (initialStatus == SwarmLaneStatus.SKIPPED) "Skipped by user" else null
+            updateLane(SwarmLaneTrace(task.id, waveIndex, role, task.title, model.id, "", initialStatus, errorNote = initialNote))
+        }
         return supervisorScope {
             tasks.mapIndexed { index, task ->
                 async {
@@ -1001,11 +1009,12 @@ internal class ZunoSwarmEngine(
                     if (!parentRunJob.isActive) {
                         currentCoroutineContext().ensureActive()
                     }
-                    if (laneId in skippedLaneIds) {
+                    val completedResult = laneResult?.takeIf { it.status == SwarmLaneStatus.COMPLETED && it.text.isNotBlank() }
+                    if (completedResult != null) {
+                        completedResult
+                    } else if (laneId in skippedLaneIds) {
                         val old = currentLane(laneId)
-                        updateLane((old ?: SwarmLaneTrace(
-                            laneId, waveIndex, role, task.title, model.id, "", SwarmLaneStatus.SKIPPED
-                        )).copy(status = SwarmLaneStatus.SKIPPED, errorNote = "Skipped by user"))
+                        updateLane((old ?: SwarmLaneTrace(laneId, waveIndex, role, task.title, model.id, "", SwarmLaneStatus.SKIPPED)).copy(status = SwarmLaneStatus.SKIPPED, errorNote = "Skipped by user"))
                         SwarmWorkerResult(laneId, "", status = SwarmLaneStatus.SKIPPED)
                     } else {
                         laneResult ?: SwarmWorkerResult(laneId, "", status = SwarmLaneStatus.FAILED)
