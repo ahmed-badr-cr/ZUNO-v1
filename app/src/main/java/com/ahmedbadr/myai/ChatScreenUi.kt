@@ -445,17 +445,23 @@ internal fun NoApiAccountCard(enabled: Boolean, onOpenSettings: () -> Unit) {
 
 @Composable
 internal fun InterruptedResponseCard(enabled: Boolean, onRetry: () -> Unit,
-    subtitle: String = "The last reply was not completed. Retry the saved message without duplicating it.") {
+    subtitle: String = "The last reply was not completed. Retry the saved message without duplicating it.",
+    title: String = "Response interrupted",
+    buttonText: String = "Retry",
+    disabledHint: String? = null) {
     Surface(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.error)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Response interrupted", style = MaterialTheme.typography.titleSmall)
+                Text(title, style = MaterialTheme.typography.titleSmall)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!enabled && !disabledHint.isNullOrBlank()) {
+                    Text(disabledHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                }
             }
-            ZunoPrimaryButton(text = "Retry", enabled = enabled, onClick = onRetry,
+            ZunoPrimaryButton(text = buttonText, enabled = enabled, onClick = onRetry,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp))
         }
     }
@@ -647,10 +653,22 @@ private fun WelcomeQuickStartChip(label: String, icon: androidx.compose.ui.graph
 }
 
 @Composable
-internal fun RetryAndPartialActionsRow(showSavePartial: Boolean, onSavePartial: () -> Unit, onRetry: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (showSavePartial) ZunoSecondaryButton(text = "Save partial", onClick = onSavePartial)
-        ZunoPrimaryButton(text = "Retry", onClick = onRetry)
+internal fun RetryAndPartialActionsRow(
+    showSavePartial: Boolean,
+    onSavePartial: () -> Unit,
+    onRetry: () -> Unit,
+    retryEnabled: Boolean = true,
+    retryText: String = "Retry",
+    disabledHint: String? = null
+) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!retryEnabled && !disabledHint.isNullOrBlank()) {
+            Text(disabledHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (showSavePartial) ZunoSecondaryButton(text = "Save partial", onClick = onSavePartial)
+            ZunoPrimaryButton(text = retryText, enabled = retryEnabled, onClick = onRetry)
+        }
     }
 }
 
