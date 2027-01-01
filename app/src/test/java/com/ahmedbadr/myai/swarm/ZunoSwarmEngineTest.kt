@@ -486,7 +486,7 @@ class ZunoSwarmEngineTest {
         val paused = withTimeout(5_000L) {
             engine.state.first { it.phase == SwarmExecutionPhase.AWAITING_PLAN_APPROVAL }
         }
-        assertEquals(4, paused.pendingPlanMaxAngles)
+        assertEquals(5, paused.pendingPlanMaxAngles)
         assertTrue(paused.pendingPlanUsedFallback)
         assertTrue(engine.approvePendingPlan(paused.pendingPlanAngles))
         val outcome = withTimeout(10_000L) { run.await() }
@@ -617,11 +617,17 @@ class ZunoSwarmEngineTest {
             }
             null
         }
+        val enabledAccounts = (1..5).map { index ->
+            ApiAccountEntity(
+                "account-$index", "Account $index", "Project $index", "alias-$index",
+                true, 1_700_000_000_000L, 1_700_000_000_000L
+            )
+        }
         val engine = engine(gateway)
         val run = async(Dispatchers.Default) {
             engine.execute(request(
                 recipe = SwarmRecipe.WAR_ROOM,
-                accounts = accounts(5),
+                accounts = enabledAccounts,
                 config = SwarmConfig(
                     recipe = SwarmRecipe.WAR_ROOM,
                     preset = SwarmPreset.TURBO,
