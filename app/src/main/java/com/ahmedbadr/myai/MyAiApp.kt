@@ -3068,6 +3068,67 @@ fun MyAiApp(
         }
     }
 
+    fun startSwarmRegenerating(userMessage: MessageEntity, trace: SwarmRunTrace) {
+        if (isSending || isPreparingSend || isSwarmRunning || isForking || selectedConversationId != userMessage.conversationId) return
+        if (trace.recipe == SwarmRecipe.MAP_REDUCE || swarmReadyKeysCount <= 0) return
+        generationOwner.clearPendingSwarmRetry(userMessage.conversationId)
+        generationOwner.launchPreparation { prepRunId ->
+            try {
+                val removed = localData.deleteMessagesAfter(userMessage.id)
+                reconcileContextCheckpointAfterMutation(userMessage.conversationId, editedMessageId = null)
+                if (!generationOwner.isCurrentRun(prepRunId)) return@launchPreparation
+                val removedIds = removed.map { it.id }.toSet()
+                if (removedIds.isNotEmpty()) conversationSwarmTraces = conversationSwarmTraces - removedIds
+                val stillReferencedNames = localData.observeMessages(userMessage.conversationId).first().flatMap { stored ->
+                    stored.attachmentsJson?.let(imageStore::decodeMetadata).orEmpty()
+                }.map { it.fileName }.toSet()
+                val orphanedImages = removed.flatMap { stored ->
+                    stored.attachmentsJson?.let(imageStore::decodeMetadata).orEmpty()
+                }.filterNot { it.fileName in stillReferencedNames }
+                imageStore.delete(orphanedImages.distinctBy { it.fileName })
+                val stillReferencedDocumentNames = localData.observeMessages(userMessage.conversationId).first()
+                    .flatMap { stored -> stored.attachmentsJson?.let(GeminiDocumentAttachmentStore::decodeDocumentMetadata).orEmpty() }
+                    .map { it.fileName }.toSet()
+                val orphanedDocuments = removed.flatMap { stored ->
+                    stored.attachmentsJson?.let(GeminiDocumentAttachmentStore::decodeDocumentMetadata).orEmpty()
+                }.filterNot { it.fileName in stillReferencedDocumentNames }
+                documentStore.delete(orphanedDocuments.distinctBy { it.fileName })
+                if (!generationOwner.isCurrentRun(prepRunId)) return@launchPreparation
+                val matchedSquad = if (trace.recipe == SwarmRecipe.CUSTOM_SQUAD) {
+                    trace.customSquadName?.let { name -> customSquads.firstOrNull { it.name == name } } ?: activeCustomSquad
+                } else null
+                val launchConfig = swarmConfig.copy(
+                    recipe = trace.recipe,
+                    preset = trace.preset,
+                    selectedCustomSquadId = matchedSquad?.id ?: swarmConfig.selectedCustomSquadId
+                )
+                val recentTurns = messages.takeWhile { it.id != userMessage.id }.takeLast(6).map { it.role to it.content }
+                val queryForEngine = trace.query.trim().ifBlank { userMessage.content.trim() }
+                errorText = null
+                generationOwner.startSwarmRun(
+                    conversationId = userMessage.conversationId,
+                    query = queryForEngine,
+                    config = launchConfig,
+                    accounts = accounts,
+                    preferredAccountId = selectedAccountId,
+                    activeChatModelId = selectedModelId,
+                    recentChatTurns = recentTurns,
+                    chatSystemInstruction = currentModelSettings?.systemInstruction.orEmpty(),
+                    chatSafetySettings = currentModelSettings?.safetySettings.orEmpty(),
+                    customAgentSafetySettings = customAgentSafetySettings,
+                    persistedUserContent = userMessage.content,
+                    customSquad = matchedSquad,
+                    existingUserMessageId = userMessage.id,
+                    onBackgroundServiceStart = { SwarmForegroundService.startSafely(appContext) }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (generationOwner.isCurrentRun(prepRunId)) errorText = error.message ?: "Unable to regenerate with Agent Swarm."
+            }
+        }
+    }
+
     fun retryInterruptedMessage(userMessage: MessageEntity) {
         val accountId = selectedAccountId ?: return
         if (isSending || isSwarmRunning || selectedConversationId != userMessage.conversationId) return
@@ -4758,6 +4819,23 @@ fun MyAiApp(
     if (!showSettings) inspectedSwarmTrace?.let { trace ->
         SwarmTraceViewerSheet(trace = trace, onOpenUrl = openSafeExternalUrl,
             onDismiss = { inspectedSwarmTrace = null })
+    }
+
+    if (!showSettings) generationOwner.pendingSwarmRegenerateChoice.value?.let { choice ->
+        SwarmRegenerateChoiceDialog(
+            trace = choice.trace,
+            swarmReadyKeysCount = swarmReadyKeysCount,
+            canRegenerateInChat = selectedAccountId != null && !isSending && !isPreparingSend && !isSwarmRunning && !isForking,
+            onRegenerateWithSwarm = {
+                generationOwner.dismissSwarmRegenerateChoice()
+                startSwarmRegenerating(choice.userMessage, choice.trace)
+            },
+            onRegenerateInChat = {
+                generationOwner.dismissSwarmRegenerateChoice()
+                startRegenerating(choice.userMessage)
+            },
+            onDismiss = { generationOwner.dismissSwarmRegenerateChoice() }
+        )
     }
 
     val sheet = branchCompactionSheet
