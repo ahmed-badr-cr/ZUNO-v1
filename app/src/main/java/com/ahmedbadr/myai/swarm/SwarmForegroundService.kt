@@ -96,12 +96,12 @@ internal object SwarmBackgroundRunBridge {
     val activeState: StateFlow<SwarmExecutionState?> = _activeState.asStateFlow()
 
     private var activeRunId: String? = null
-    private var stopCallback: (() -> Unit)? = null
+    private var stopCallback: ((SwarmStopReason) -> Unit)? = null
 
     fun onRunStarted(
         runId: String,
         initialState: SwarmExecutionState,
-        onStopRequested: () -> Unit
+        onStopRequested: (SwarmStopReason) -> Unit
     ) {
         synchronized(lock) {
             activeRunId = runId
@@ -128,11 +128,11 @@ internal object SwarmBackgroundRunBridge {
 
     fun hasActiveRun(): Boolean = synchronized(lock) { activeRunId != null }
 
-    fun requestStop(): Boolean {
+    fun requestStop(reason: SwarmStopReason = SwarmStopReason.USER_STOP): Boolean {
         val callback = synchronized(lock) {
             stopCallback.also { stopCallback = null }
         } ?: return false
-        runCatching { callback() }
+        runCatching { callback(reason) }
         return true
     }
 
@@ -218,7 +218,7 @@ internal class SwarmForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_SWARM) {
-            SwarmBackgroundRunBridge.requestStop()
+            SwarmBackgroundRunBridge.requestStop(SwarmStopReason.USER_STOP)
             stopForegroundAndSelf(startId)
             return START_NOT_STICKY
         }
@@ -345,7 +345,7 @@ internal class SwarmForegroundService : Service() {
     }
 
     private fun handleTimeout(startId: Int) {
-        SwarmBackgroundRunBridge.requestStop()
+        SwarmBackgroundRunBridge.requestStop(SwarmStopReason.BACKGROUND_TIMEOUT)
         stopForegroundAndSelf(startId)
     }
 
