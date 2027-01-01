@@ -5,6 +5,8 @@ import com.ahmedbadr.myai.gemini.GeminiGroundingMetadata
 import com.ahmedbadr.myai.gemini.ModelCapabilityRegistry
 import com.ahmedbadr.myai.gemini.ModelSafetySetting
 
+internal enum class SwarmStopReason { USER_STOP, BACKGROUND_TIMEOUT }
+
 internal enum class SwarmExecutionPhase {
     IDLE, PLANNING, AWAITING_PLAN_APPROVAL, RESEARCHING, SOLVING, DETECTING_GAPS, VERIFYING,
     ARCHITECTING, CRITIQUING, MAPPING, REDUCING, SYNTHESIZING, COMPLETED, CANCELLED, FAILED
@@ -85,7 +87,8 @@ internal fun buildPartialFindingsMarkdown(
     query: String,
     lanes: List<SwarmLaneTrace>,
     verifiedSources: List<SwarmNumberedSource>,
-    streamingJudgeText: String = ""
+    streamingJudgeText: String = "",
+    footerNote: String = "_Stopped early — partial synthesis saved._"
 ): String {
     val sourceMarkdown = formatVerifiedSourcesForJudge(verifiedSources)
     if (streamingJudgeText.isNotBlank()) {
@@ -93,7 +96,7 @@ internal fun buildPartialFindingsMarkdown(
         val withSources = if (sourceMarkdown.isNotBlank() &&
             !verifiedSources.all { "[${it.index}]" in body }
         ) "$body\n\n### Verified Sources\n$sourceMarkdown" else body
-        return "$withSources\n\n---\n_Stopped early — partial synthesis saved._"
+        return "$withSources\n\n---\n$footerNote"
     }
 
     val completed = lanes.filter {
@@ -121,6 +124,6 @@ internal fun buildPartialFindingsMarkdown(
             appendLine(sourceMarkdown)
         }
         appendLine()
-        append("_Stopped early — partial synthesis saved._")
+        append(footerNote)
     }.trim()
 }
