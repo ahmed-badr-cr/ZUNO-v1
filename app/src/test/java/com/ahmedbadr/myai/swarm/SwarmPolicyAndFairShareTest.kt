@@ -407,9 +407,9 @@ internal class SwarmPolicyAndFairShareTest {
 
     @Test
     fun jsonExtractionSkipsBracketedProseAndPlannerUsesReachableFallbackPrompt() {
-        val block = requireNotNull(extractJsonBlock("Note [1]: {\\"angles\\":[{\\"title\\":\\"Scope\\",\\"prompt\\":\\"Analyze scope\\"}]}"))
-        assertTrue(block.startsWith("{\\"angles\\":"))
-        val tasks = parsePlannerSubTasks("{\\"angles\\":[{\\"title\\":\\"Architecture\\"}]}", "distributed locks", 3)
+        val block = requireNotNull(extractJsonBlock("Note [1]: {\"angles\":[{\"title\":\"Scope\",\"prompt\":\"Analyze scope\"}]}"))
+        assertTrue(block.startsWith("{\"angles\":"))
+        val tasks = parsePlannerSubTasks("{\"angles\":[{\"title\":\"Architecture\"}]}", "distributed locks", 3)
         assertEquals(1, tasks.size)
         assertEquals("Architecture", tasks.single().title)
         assertTrue(tasks.single().prompt.contains("Architecture"))
