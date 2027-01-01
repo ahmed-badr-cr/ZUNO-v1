@@ -22,6 +22,9 @@ import com.ahmedbadr.myai.gemini.GroundingSourceKind
 import com.ahmedbadr.myai.swarm.CustomSquad
 import com.ahmedbadr.myai.swarm.DefaultSwarmRuntimeGateway
 import com.ahmedbadr.myai.swarm.SwarmBlackBoxStore
+import com.ahmedbadr.myai.swarm.SwarmPendingRetryRecord
+import com.ahmedbadr.myai.swarm.SwarmPendingRetryStore
+import com.ahmedbadr.myai.swarm.SwarmStopReason
 import com.ahmedbadr.myai.swarm.SwarmConfig
 import com.ahmedbadr.myai.swarm.SwarmExtractedDocument
 import com.ahmedbadr.myai.swarm.MAP_REDUCE_DEFAULT_QUERY
@@ -137,7 +140,8 @@ internal data class PendingSwarmPartial(
     val judgeModelId: String,
     val markdown: String,
     val trace: SwarmRunTrace,
-    val groundingMetadata: GeminiGroundingMetadata?
+    val groundingMetadata: GeminiGroundingMetadata?,
+    val subtitle: String = "Swarm stopped early · Save completed work or retry"
 )
 
 internal data class PendingSwarmRetry(
@@ -156,6 +160,14 @@ internal data class PendingSwarmRetry(
     val attachedDocuments: List<SwarmExtractedDocument> = emptyList<SwarmExtractedDocument>()
 )
 
+internal data class PlanCancelDraftRestore(val conversationId: String, val text: String)
+
+internal data class PendingSwarmRegenerateChoice(
+    val userMessage: MessageEntity,
+    val assistantMessageId: String,
+    val trace: SwarmRunTrace
+)
+
 internal class GenerationViewModel(
     private val localData: LocalDataRepository,
     private val chatRepository: GeminiChatRepository,
@@ -164,6 +176,7 @@ internal class GenerationViewModel(
     private val memorySuggestionGenerator: MemorySuggestionGenerator,
     private val apiPool: SmartApiPool? = null,
     private val swarmBlackBoxStore: SwarmBlackBoxStore? = null,
+    private val swarmPendingRetryStore: SwarmPendingRetryStore? = null,
     private val contextCheckpointStore: ContextCheckpointStore? = null
 ) : ViewModel() {
     private val generationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -185,6 +198,9 @@ internal class GenerationViewModel(
     val isSwarmRunning = mutableStateOf(false)
     val pendingSwarmPartial = mutableStateOf<PendingSwarmPartial?>(null)
     val pendingSwarmRetry = mutableStateOf<PendingSwarmRetry?>(null)
+    val persistedSwarmRetry = mutableStateOf<SwarmPendingRetryRecord?>(null)
+    val planCancelDraftRestore = mutableStateOf<PlanCancelDraftRestore?>(null)
+    val pendingSwarmRegenerateChoice = mutableStateOf<PendingSwarmRegenerateChoice?>(null)
     val pendingPlanDrafts = mutableStateOf<List<SwarmSubTask>>(emptyList())
     private var initializedPlanDraftRunId: String? = null
     val lastPersistedSwarmTrace = mutableStateOf<SwarmRunTrace?>(null)
@@ -220,6 +236,7 @@ internal class GenerationViewModel(
     private var swarmJob: Job? = null
     private val swarmGuard = MonotonicOperationGuard()
     private var swarmUserStopRequested = false
+    private var swarmStopReason: SwarmStopReason? = null
 
     fun cancelAutoCompaction() {
         autoCompactionGuard.invalidate()
@@ -510,17 +527,68 @@ internal class GenerationViewModel(
     internal fun cancelPendingPlan(): Boolean =
         activeSwarmEngine?.cancelPendingPlan() ?: false
 
-    fun clearPendingSwarmRetry(conversationId: String? = null) {
-        if (conversationId == null || pendingSwarmRetry.value?.conversationId == conversationId) {
-            pendingSwarmRetry.value = null
+    fun refreshPersistedSwarmRetry(conversationId: String?) {
+        if (conversationId.isNullOrBlank() || swarmPendingRetryStore == null) {
+            persistedSwarmRetry.value = null
+            return
+        }
+        generationScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching { swarmPendingRetryStore.load(conversationId) }.getOrNull()
+            }
+            if (selectedConversationId.value == null || selectedConversationId.value == conversationId) {
+                persistedSwarmRetry.value = loaded
+            }
         }
     }
 
-    internal fun stopSwarmRun() {
-        if (activeSwarmEngine?.state?.value?.phase == SwarmExecutionPhase.AWAITING_PLAN_APPROVAL &&
+    fun consumePlanCancelDraftRestore() {
+        planCancelDraftRestore.value = null
+    }
+
+    fun requestSwarmRegenerateChoice(
+        userMessage: MessageEntity,
+        assistantMessageId: String,
+        trace: SwarmRunTrace
+    ) {
+        pendingSwarmRegenerateChoice.value =
+            PendingSwarmRegenerateChoice(userMessage, assistantMessageId, trace)
+    }
+
+    fun dismissSwarmRegenerateChoice() {
+        pendingSwarmRegenerateChoice.value = null
+    }
+
+    fun clearPendingSwarmRetry(
+        conversationId: String? = null,
+        clearPersisted: Boolean = true
+    ) {
+        if (conversationId == null || pendingSwarmRetry.value?.conversationId == conversationId) {
+            pendingSwarmRetry.value = null
+        }
+        if (clearPersisted) {
+            if (conversationId == null || persistedSwarmRetry.value?.conversationId == conversationId) {
+                persistedSwarmRetry.value = null
+            }
+            swarmPendingRetryStore?.let { store ->
+                generationScope.launch {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            if (conversationId != null) store.delete(conversationId) else store.clearAll()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun stopSwarmRun(reason: SwarmStopReason = SwarmStopReason.USER_STOP) {
+        if (reason == SwarmStopReason.USER_STOP &&
+            activeSwarmEngine?.state?.value?.phase == SwarmExecutionPhase.AWAITING_PLAN_APPROVAL &&
             activeSwarmEngine?.cancelPendingPlan() == true
         ) return
-        swarmUserStopRequested = true
+        swarmStopReason = reason
+        swarmUserStopRequested = (reason == SwarmStopReason.USER_STOP)
         swarmJob?.cancel()
     }
 
