@@ -1,6 +1,48 @@
 package com.ahmedbadr.myai.swarm
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextDirection
+import kotlinx.coroutines.delay
+import com.ahmedbadr.myai.formatContextMeterTokens
+import com.ahmedbadr.myai.ui.components.ZunoDestructiveButton
+import com.ahmedbadr.myai.ui.components.ZunoPrimaryButton
+import com.ahmedbadr.myai.ui.components.ZunoSecondaryButton
+import com.ahmedbadr.myai.ui.theme.ZunoDesignTokens
+import com.ahmedbadr.myai.ui.theme.tabularNums
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -40,6 +82,47 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 
+internal data class SwarmLaneProgress(val completedCount: Int, val finishedCount: Int, val totalCount: Int, val progressFraction: Float)
+internal fun formatSwarmDuration(durationMs: Long): String {
+    val safe = durationMs.coerceAtLeast(0L)
+    return when { safe < 1_000L -> "$safe ms"; safe < 60_000L -> String.format(Locale.US, "%.1fs", safe / 1000.0); else -> { val mins = safe / 60_000L; val secs = (safe % 60_000L) / 1_000L; "${mins}m ${secs}s" } }
+}
+internal fun formatSwarmElapsedSeconds(elapsedMillis: Long): String {
+    val totalSeconds = elapsedMillis.coerceAtLeast(0L) / 1_000L
+    val mins = totalSeconds / 60L; val secs = totalSeconds % 60L
+    return String.format(Locale.US, "%d:%02d", mins, secs)
+}
+internal fun computeSwarmLaneProgress(lanes: List<SwarmLaneTrace>): SwarmLaneProgress {
+    if (lanes.isEmpty()) return SwarmLaneProgress(0, 0, 0, 0f)
+    val completed = lanes.count { it.status == SwarmLaneStatus.COMPLETED }
+    val finished = lanes.count { it.status in setOf(SwarmLaneStatus.COMPLETED, SwarmLaneStatus.FAILED, SwarmLaneStatus.FILTERED_SAFETY, SwarmLaneStatus.SKIPPED) }
+    val fraction = (finished.toFloat() / lanes.size.toFloat()).coerceIn(0f, 1f)
+    return SwarmLaneProgress(completed, finished, lanes.size, fraction)
+}
+internal fun formatSwarmWaveHeader(waveIndex: Int, lanesInWave: List<SwarmLaneTrace>): String {
+    val roles = lanesInWave.map { it.role }.toSet()
+    val phaseName = when {
+        SwarmAgentRole.PLANNER in roles -> "PLANNING"
+        SwarmAgentRole.JUDGE in roles -> "SYNTHESIS"
+        SwarmAgentRole.VERIFIER in roles || SwarmAgentRole.CRITIC in roles -> "VERIFICATION"
+        SwarmAgentRole.MAPPER in roles -> "MAPPING"
+        SwarmAgentRole.REDUCER in roles -> "REDUCING"
+        else -> "EXECUTION"
+    }
+    return "WAVE $waveIndex · $phaseName"
+}
+@Composable private fun SwarmLivePulseDot(color: Color = ZunoDesignTokens.StatusLive) {
+    val transition = rememberInfiniteTransition(label = "swarmLivePulse")
+    val alpha by transition.animateFloat(0.35f, 1f, infiniteRepeatable(tween(850), RepeatMode.Reverse), label = "swarmLivePulseAlpha")
+    Box(Modifier.size(7.dp).alpha(alpha).background(color, CircleShape))
+}
+@Composable private fun SwarmElapsedTimerPill(startedAtMillis: Long) {
+    var nowMillis by remember(startedAtMillis) { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(startedAtMillis) { while (true) { delay(1000L); nowMillis = System.currentTimeMillis() } }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = ZunoDesignTokens.PillShape, border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)) {
+        Text(formatSwarmElapsedSeconds(nowMillis - startedAtMillis), Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall.tabularNums(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
 @Composable
 internal fun SwarmLiveRadarCard(
     state: SwarmExecutionState,
@@ -56,7 +139,7 @@ internal fun SwarmLiveRadarCard(
     val expandedLanes = remember(state.runId) { mutableStateMapOf<String, Boolean>() }
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = Color(0xFF050505),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
     ) {
@@ -66,8 +149,8 @@ internal fun SwarmLiveRadarCard(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         RadarBadge(when (state.recipe) { SwarmRecipe.DEEP_RESEARCH -> "Deep Analysis"; SwarmRecipe.WAR_ROOM -> "War Room"; SwarmRecipe.BEST_OF_N -> "Best-of-N"; SwarmRecipe.CUSTOM_SQUAD -> state.customSquadName?.trim()?.ifBlank { null } ?: "Custom Squad"; SwarmRecipe.MAP_REDUCE -> state.documentSummaryLabel?.trim()?.ifBlank { null }?.let { "Map-Reduce · $it" } ?: "Map-Reduce" }, true)
                         RadarBadge(state.preset.name.replace('_', ' '), false)
-                        if (state.phase == SwarmExecutionPhase.SOLVING) RadarBadge("Solving", true, tint = Color(0xFF64B5F6))
-                        if (state.phase == SwarmExecutionPhase.AWAITING_PLAN_APPROVAL) RadarBadge("Review Plan", true, tint = Color(0xFFFFB74D))
+                        if (state.phase == SwarmExecutionPhase.SOLVING) RadarBadge("Solving", true, tint = ZunoDesignTokens.AgentAccent)
+                        if (state.phase == SwarmExecutionPhase.AWAITING_PLAN_APPROVAL) RadarBadge("Review Plan", true, tint = ZunoDesignTokens.StatusWarning)
                     }
                     Text(
                         state.statusLabel.ifBlank { state.phase.name.replace('_', ' ') },
@@ -90,22 +173,22 @@ internal fun SwarmLiveRadarCard(
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text(
-                    "${state.totalCalls} calls · ${state.totalTokens} tokens · ${state.plannedConcurrency}x parallel" +
+                    "${state.totalCalls} calls · ${formatContextMeterTokens(state.totalTokens)} tok · ${state.plannedConcurrency}x parallel" +
                         (if (state.hedgedWinCount > 0) " · ${state.hedgedWinCount} hedged" else ""),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
                 if (state.skippedFollowUpWave) {
-                    RadarBadge("Wave 4 skipped · No gaps found", true, tint = Color(0xFF81C784))
+                    RadarBadge("Wave 4 skipped · No gaps found", true, tint = ZunoDesignTokens.StatusSuccess)
                 }
             }
             state.searchCapabilityWarning?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFCC80))
+                Text(it, style = MaterialTheme.typography.labelSmall, color = ZunoDesignTokens.StatusWarning)
             }
 
 
-            if (state.phase == SwarmExecutionPhase.AWAITING_PLAN_APPROVAL) {
+            AnimatedVisibility(visible = state.phase == SwarmExecutionPhase.AWAITING_PLAN_APPROVAL) {
                 val validCount = pendingPlanDrafts.count { it.title.isNotBlank() || it.prompt.isNotBlank() }
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -120,7 +203,7 @@ internal fun SwarmLiveRadarCard(
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         pendingPlanDrafts.forEachIndexed { index, angle ->
                             Surface(
-                                modifier = Modifier.fillMaxWidth(), color = Color(0xFF080808),
+                                modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer,
                                 shape = RoundedCornerShape(11.dp),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                             ) {
@@ -159,7 +242,7 @@ internal fun SwarmLiveRadarCard(
                 val expanded = expandedLanes[lane.laneId] == true
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = Color(0xFF0D0D0D),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     shape = RoundedCornerShape(13.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
                 ) {
@@ -176,17 +259,16 @@ internal fun SwarmLiveRadarCard(
                                 )
                             }
                             if (lane.hedgedWin) HedgedLaneBadge()
-                            if (lane.hedgedWin) HedgedLaneBadge()
                             RadarBadge(laneStatusLabel(lane.status), false, tint = laneStatusColor(lane.status))
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             if (lane.accountLabel.isNotBlank()) RadarBadge(lane.accountLabel, false)
                             if (lane.durationMillis > 0L) {
-                                Text("${lane.durationMillis} ms", style = MaterialTheme.typography.labelSmall,
+                                Text(formatSwarmDuration(lane.durationMillis), style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             if (lane.totalTokens > 0) {
-                                Text("${lane.totalTokens} tokens", style = MaterialTheme.typography.labelSmall,
+                                Text("${formatContextMeterTokens(lane.totalTokens)} tok", style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Spacer(Modifier.weight(1f))
@@ -208,12 +290,12 @@ internal fun SwarmLiveRadarCard(
                                 TextButton(onClick = { onSkipLane(lane.laneId) }) { Text("Skip") }
                             }
                         }
-                        if (expanded && lane.outputText.isNotBlank()) {
-                            Surface(color = Color(0xFF151515), shape = RoundedCornerShape(9.dp)) {
+                        AnimatedVisibility(visible = expanded && lane.outputText.isNotBlank()) {
+                            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(9.dp)) {
                                 Text(
                                     lane.outputText,
                                     modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
@@ -254,14 +336,14 @@ internal fun SwarmPartialFindingsBanner(
         modifier = modifier.fillMaxWidth(),
         color = Color(0xFF080808),
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+        border = BorderStroke(1.dp, ZunoDesignTokens.AgentAccentBorder)
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Swarm stopped early · Partial findings ready",
                 style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Text(
                 previewText,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
