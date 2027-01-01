@@ -605,6 +605,43 @@ class ZunoSwarmEngineTest {
         assertFalse(gatedGateway.streamCalls.single().prompt.contains("Secret prior turn"))
     }
 
+
+    @Test
+    fun turboHedgeWinnerCountIsPersistedInOutcomeTraceAndLiveState() = runBlocking {
+        val gateway = FakeSwarmGateway()
+        val primaryStarted = CompletableDeferred<Unit>()
+        gateway.behavior = { call ->
+            if (call.accountId == "account-1" && call.prompt.contains("Identify subtle edge cases")) {
+                primaryStarted.complete(Unit)
+                CompletableDeferred<Unit>().await()
+            }
+            null
+        }
+        val engine = engine(gateway)
+        val run = async(Dispatchers.Default) {
+            engine.execute(request(
+                recipe = SwarmRecipe.WAR_ROOM,
+                accounts = accounts(5),
+                config = SwarmConfig(
+                    recipe = SwarmRecipe.WAR_ROOM,
+                    preset = SwarmPreset.TURBO,
+                    workerModelOverrideId = workerId,
+                    judgeModelOverrideId = judgeId,
+                    turboHedgeEnabled = true,
+                    maxCallsPerRun = 12
+                )
+            ))
+        }
+        withTimeout(5_000L) { primaryStarted.await() }
+        val hedgedState = withTimeout(12_000L) {
+            engine.state.first { it.hedgedWinCount >= 1 }
+        }
+        val outcome = withTimeout(10_000L) { run.await() }
+        assertTrue(hedgedState.hedgedWinCount >= 1)
+        assertEquals(hedgedState.hedgedWinCount, outcome.trace.hedgedWinCount)
+        assertEquals(outcome.trace.hedgedWinCount, engine.state.value.hedgedWinCount)
+    }
+
 }
 
 private class SwarmEngineTestPoolStore : PoolKeyValueStore {
