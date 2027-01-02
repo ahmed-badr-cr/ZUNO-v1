@@ -448,6 +448,7 @@ internal fun SwarmLiveRadarCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SwarmLiveLaneCard(
     lane: SwarmLaneTrace,
