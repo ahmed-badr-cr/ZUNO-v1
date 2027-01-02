@@ -52,6 +52,12 @@ class MainActivity : ComponentActivity() {
                     if (shareViewModel.pendingSharePayload?.id == consumedId) {
                         shareViewModel.pendingSharePayload = null
                     }
+                },
+                pendingSwarmConversationId = swarmTargetViewModel.pendingConversationId,
+                onConsumePendingSwarmConversationId = { consumedConvId ->
+                    if (swarmTargetViewModel.pendingConversationId == consumedConvId) {
+                        swarmTargetViewModel.pendingConversationId = null
+                    }
                 }
             )
         }
