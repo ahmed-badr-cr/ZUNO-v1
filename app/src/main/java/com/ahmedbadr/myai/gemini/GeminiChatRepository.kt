@@ -382,7 +382,8 @@ class GeminiChatRepository internal constructor(
         settings: ModelGenerationSettings = ModelCapabilityRegistry.defaultSettings(modelId),
         attachmentsJson: String? = null,
         memoryContext: String = "",
-        featureFlags: ChatFeatureFlags = ChatFeatureFlags()
+        featureFlags: ChatFeatureFlags = ChatFeatureFlags(),
+        onUserMessagePersisted: (() -> Unit)? = null
     ): Flow<GeminiStreamEvent> = flow {
         val cleanMessage = message.trim()
         require(cleanMessage.isNotEmpty() || !attachmentsJson.isNullOrBlank()) { "Message must contain text, an image, or a document" }
@@ -395,6 +396,7 @@ class GeminiChatRepository internal constructor(
             attachmentsJson = attachmentsJson,
             generationSettingsJson = ModelSettingsCodec.encode(settings)
         )
+        onUserMessagePersisted?.invoke()
         emitAll(streamFromHistory(conversationId, accountId, modelId, settings, memoryContext = memoryContext, featureFlags = featureFlags))
     }.flowOnGenerationIo()
 
@@ -435,7 +437,7 @@ class GeminiChatRepository internal constructor(
             require(history.turns.lastOrNull()?.role == "user") {
                 "There is no failed user message available to retry"
             }
-            emitAll(streamFromHistory(conversationId, accountId, modelId, settings, history, memoryContext))
+            emitAll(streamFromHistory(conversationId, accountId, modelId, settings, history, memoryContext, featureFlags = featureFlags))
         } finally {
             clearTurnBuffers(history.turns)
         }
@@ -445,7 +447,8 @@ class GeminiChatRepository internal constructor(
     suspend fun savePartialResponse(
         conversationId: String,
         modelId: String,
-        content: String
+        content: String,
+        grounding: GeminiGroundingMetadata? = null
     ) {
         val partial = content.trim()
         require(partial.isNotEmpty()) { "There is no partial response to save" }
@@ -454,7 +457,8 @@ class GeminiChatRepository internal constructor(
             role = "model",
             content = partial,
             modelId = modelId,
-            status = "partial"
+            status = "partial",
+            generationSettingsJson = GeminiGroundingMetadata.encodeForMessageMetadata(grounding)
         )
     }
 
@@ -490,7 +494,6 @@ class GeminiChatRepository internal constructor(
             val answer = StringBuilder()
             var usage: GeminiUsageMetadata? = null
             var mergedGrounding: GeminiGroundingMetadata? = null
-            var usedAccountId: String? = null
             var lastError: Exception? = null
             for (account in candidates) {
                 val apiKey = try {
@@ -502,6 +505,7 @@ class GeminiChatRepository internal constructor(
                     continue
                 }
                 var responseStarted = false
+                var attemptUsage: GeminiUsageMetadata? = null
                 var uploadedForAccount = emptyList<UploadedGeminiDocumentFile>()
                 try {
                     apiPool?.recordAttempt(account.id, modelId)
@@ -525,14 +529,16 @@ class GeminiChatRepository internal constructor(
                     ).collect { event ->
                         responseStarted = true
                         if (event.text.isNotEmpty()) answer.append(event.text)
-                        if (event.usage != null) usage = event.usage
+                        if (event.usage != null) {
+                            usage = event.usage
+                            attemptUsage = event.usage
+                        }
                         if (event.grounding != null) {
                             mergedGrounding = (mergedGrounding ?: GeminiGroundingMetadata()).merge(event.grounding)
                         }
                         emit(event.copy(accountId = account.id))
                     }
                     apiPool?.recordSuccess(account.id, modelId)
-                    usedAccountId = account.id
                     lastError = null
                     break
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -553,11 +559,13 @@ class GeminiChatRepository internal constructor(
                 } finally {
                     uploadedForAccount.forEach { filesClient.deleteQuietly(apiKey, it.name) }
                     apiKey.fill(0)
+                    attemptUsage?.takeIf { it.totalTokenCount > 0 }?.let { recorded ->
+                        usageTracker.recordTokenUsage(account.id, modelId, recorded.totalTokenCount)
+                    }
                 }
             }
             lastError?.let { throw it }
 
-            usage?.let { usageTracker.recordTokenUsage(usedAccountId ?: accountId, modelId, it.totalTokenCount) }
             require(answer.isNotEmpty()) { "Gemini returned no text" }
             val savedMessage = localData.appendMessage(
                 conversationId = conversationId,
@@ -567,6 +575,7 @@ class GeminiChatRepository internal constructor(
                 status = "complete",
                 generationSettingsJson = GeminiGroundingMetadata.encodeForMessageMetadata(mergedGrounding)
             )
+            localData.deleteTrailingPartialModelMessages(conversationId)
             val measuredPromptTokens = usage?.promptTokenCount ?: 0
             if (measuredPromptTokens > 0 && contextCheckpointStore != null) {
                 val anchorMessageId = loaded.lastUserMessageId ?: savedMessage.id
