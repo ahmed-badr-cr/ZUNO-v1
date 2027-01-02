@@ -39,6 +39,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -151,7 +152,9 @@ internal fun EscalateToAgentSheet(
         SwarmRecipe.CUSTOM_SQUAD -> activeSquad?.let { "Launch ${it.name}" } ?: "Launch Custom Squad"
         SwarmRecipe.MAP_REDUCE -> "Launch Map-Reduce"
     }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
+        sheetState = sheetState,
         onDismissRequest = onDismiss,
         shape = ZunoBottomSheetDefaults.Shape,
         containerColor = ZunoBottomSheetDefaults.containerColor(),
@@ -427,7 +430,9 @@ internal fun MarkdownExportSheet(
     isBusy: Boolean = false
 ) {
     var includeTrace by remember(fileName, hasTrace) { mutableStateOf(true) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
+        sheetState = sheetState,
         onDismissRequest = onDismiss,
         shape = ZunoBottomSheetDefaults.Shape,
         containerColor = ZunoBottomSheetDefaults.containerColor(),

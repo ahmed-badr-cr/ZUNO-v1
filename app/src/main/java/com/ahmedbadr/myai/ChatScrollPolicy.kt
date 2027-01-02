@@ -36,12 +36,18 @@ internal fun chatTotalLazyItemCount(
     messageCount: Int,
     showWelcome: Boolean,
     showStreaming: Boolean,
-    hasCompactionDivider: Boolean = false
+    hasCompactionDivider: Boolean = false,
+    showSwarmRadar: Boolean = false,
+    showSwarmJudgeStream: Boolean = false,
+    showSwarmPartialBanner: Boolean = false
 ): Int {
     return (if (showWelcome) 1 else 0) +
         messageCount.coerceAtLeast(0) +
         (if (showStreaming) 1 else 0) +
-        (if (hasCompactionDivider) 1 else 0)
+        (if (hasCompactionDivider) 1 else 0) +
+        (if (showSwarmRadar) 1 else 0) +
+        (if (showSwarmJudgeStream) 1 else 0) +
+        (if (showSwarmPartialBanner) 1 else 0)
 }
 
 /** Resolves the index of the final chat item, or null when the list is empty. */
@@ -49,13 +55,19 @@ internal fun resolveChatBottomItemIndex(
     messageCount: Int,
     showWelcome: Boolean,
     showStreaming: Boolean,
-    hasCompactionDivider: Boolean = false
+    hasCompactionDivider: Boolean = false,
+    showSwarmRadar: Boolean = false,
+    showSwarmJudgeStream: Boolean = false,
+    showSwarmPartialBanner: Boolean = false
 ): Int? {
     val total = chatTotalLazyItemCount(
         messageCount = messageCount,
         showWelcome = showWelcome,
         showStreaming = showStreaming,
-        hasCompactionDivider = hasCompactionDivider
+        hasCompactionDivider = hasCompactionDivider,
+        showSwarmRadar = showSwarmRadar,
+        showSwarmJudgeStream = showSwarmJudgeStream,
+        showSwarmPartialBanner = showSwarmPartialBanner
     )
     return if (total > 0) total - 1 else null
 }

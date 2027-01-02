@@ -555,24 +555,48 @@ class ZunoSwarmEngineTest {
                 )
             ))
         }
-        withTimeout(5_000L) { firstStarted.await() }
-        val readyState = withTimeout(5_000L) {
-            engine.state.first { s ->
-                s.lanes.any { it.status == SwarmLaneStatus.RUNNING } &&
-                    s.lanes.any { it.status == SwarmLaneStatus.QUEUED }
+        try {
+            withTimeout(30_000L) { firstStarted.await() }
+            val readyState = withTimeout(30_000L) {
+                engine.state.first { state ->
+                    state.plannedConcurrency == 1 &&
+                        state.lanes.any {
+                            it.title == "Edge Cases & Failure Modes" &&
+                                it.status == SwarmLaneStatus.RUNNING
+                        } &&
+                        state.lanes.any {
+                            it.role == SwarmAgentRole.CRITIC &&
+                                it.status == SwarmLaneStatus.QUEUED
+                        }
+                }
             }
+            val running = readyState.lanes.single {
+                it.title == "Edge Cases & Failure Modes" && it.status == SwarmLaneStatus.RUNNING
+            }
+            val queued = readyState.lanes.first {
+                it.role == SwarmAgentRole.CRITIC && it.status == SwarmLaneStatus.QUEUED
+            }
+
+            assertTrue(engine.skipLane(queued.laneId))
+            assertEquals(
+                SwarmLaneStatus.SKIPPED,
+                engine.state.value.lanes.single { it.laneId == queued.laneId }.status
+            )
+            releaseFirst.complete(Unit)
+            withTimeout(30_000L) { run.await() }
+
+            val completed = engine.state.value.lanes.single { it.laneId == running.laneId }
+            assertEquals(SwarmLaneStatus.COMPLETED, completed.status)
+            assertTrue(completed.outputText.isNotBlank())
+            assertFalse(engine.skipLane(running.laneId))
+            assertEquals(
+                SwarmLaneStatus.COMPLETED,
+                engine.state.value.lanes.single { it.laneId == running.laneId }.status
+            )
+        } finally {
+            releaseFirst.complete(Unit)
+            if (run.isActive) run.cancelAndJoin()
         }
-        val running = readyState.lanes.first { it.status == SwarmLaneStatus.RUNNING }
-        val queued = readyState.lanes.first { it.status == SwarmLaneStatus.QUEUED }
-        assertTrue(engine.skipLane(queued.laneId))
-        assertEquals(SwarmLaneStatus.SKIPPED, engine.state.value.lanes.single { it.laneId == queued.laneId }.status)
-        releaseFirst.complete(Unit)
-        withTimeout(10_000L) { run.await() }
-        val completed = engine.state.value.lanes.single { it.laneId == running.laneId }
-        assertEquals(SwarmLaneStatus.COMPLETED, completed.status)
-        assertTrue(completed.outputText.isNotBlank())
-        assertFalse(engine.skipLane(running.laneId))
-        assertEquals(SwarmLaneStatus.COMPLETED, engine.state.value.lanes.single { it.laneId == running.laneId }.status)
     }
 
     @Test

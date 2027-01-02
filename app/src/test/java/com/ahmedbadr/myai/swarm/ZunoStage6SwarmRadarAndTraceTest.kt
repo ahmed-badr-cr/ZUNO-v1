@@ -150,4 +150,12 @@ class ZunoStage6SwarmRadarAndTraceTest {
         accountLabel = "test-account",
         status = status
     )
+
+@Test
+    fun swarmRadarAndTraceLayoutConstants_matchReadingColumnAndPeekPolicies() {
+        assertEquals(680, SWARM_CARD_MAX_WIDTH_DP)
+        assertEquals(12, LIVE_PEEK_INLINE_MAX_LINES)
+        assertEquals(1_500L, TRACE_COPY_RESET_DELAY_MILLIS)
+    }
+
 }
