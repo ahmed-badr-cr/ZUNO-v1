@@ -3623,25 +3623,25 @@ fun MyAiApp(
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        val hasAgentDocuments = agentAttachedDocuments.isNotEmpty()
-                        val effectiveAgentRecipe = if (hasAgentDocuments) SwarmRecipe.MAP_REDUCE else swarmConfig.recipe
-                        val activeMapReducePlan = remember(agentAttachedDocuments, swarmConfig.preset, swarmReadyKeysCount, swarmConfig.maxCallsPerRun, swarmConfig.manualConcurrencyCap) {
-                            if (agentAttachedDocuments.isEmpty()) null else planMapReduceExecution(
-                                documents = agentAttachedDocuments, preset = swarmConfig.preset,
-                                readyKeyCount = swarmReadyKeysCount, maxCallsPerRun = swarmConfig.maxCallsPerRun,
-                                manualConcurrencyCap = swarmConfig.manualConcurrencyCap
+                        val hasAgentDocuments = swarmUi.agentAttachedDocuments.isNotEmpty()
+                        val effectiveAgentRecipe = if (hasAgentDocuments) SwarmRecipe.MAP_REDUCE else swarmUi.swarmConfig.recipe
+                        val activeMapReducePlan = remember(swarmUi.agentAttachedDocuments, swarmUi.swarmConfig.preset, swarmUi.swarmReadyKeysCount, swarmUi.swarmConfig.maxCallsPerRun, swarmUi.swarmConfig.manualConcurrencyCap) {
+                            if (swarmUi.agentAttachedDocuments.isEmpty()) null else planMapReduceExecution(
+                                documents = swarmUi.agentAttachedDocuments, preset = swarmUi.swarmConfig.preset,
+                                readyKeyCount = swarmUi.swarmReadyKeysCount, maxCallsPerRun = swarmUi.swarmConfig.maxCallsPerRun,
+                                manualConcurrencyCap = swarmUi.swarmConfig.manualConcurrencyCap
                             )
                         }
                         val preFlight = remember(
-                            effectiveAgentRecipe, swarmReadyKeysCount, swarmConfig.preset,
-                            swarmConfig.manualConcurrencyCap, swarmConfig.maxCallsPerRun,
-                            activeCustomSquad, activeMapReducePlan
+                            effectiveAgentRecipe, swarmUi.swarmReadyKeysCount, swarmUi.swarmConfig.preset,
+                            swarmUi.swarmConfig.manualConcurrencyCap, swarmUi.swarmConfig.maxCallsPerRun,
+                            swarmUi.activeCustomSquad, activeMapReducePlan
                         ) {
                             estimatePreFlightSwarm(
-                                recipe = effectiveAgentRecipe, readyKeyCount = swarmReadyKeysCount, preset = swarmConfig.preset,
-                                manualConcurrencyCap = swarmConfig.manualConcurrencyCap, maxCallsPerRun = swarmConfig.maxCallsPerRun,
-                                customSquad = if (effectiveAgentRecipe == SwarmRecipe.CUSTOM_SQUAD) activeCustomSquad else null,
-                                attachedDocuments = agentAttachedDocuments,
+                                recipe = effectiveAgentRecipe, readyKeyCount = swarmUi.swarmReadyKeysCount, preset = swarmUi.swarmConfig.preset,
+                                manualConcurrencyCap = swarmUi.swarmConfig.manualConcurrencyCap, maxCallsPerRun = swarmUi.swarmConfig.maxCallsPerRun,
+                                customSquad = if (effectiveAgentRecipe == SwarmRecipe.CUSTOM_SQUAD) swarmUi.activeCustomSquad else null,
+                                attachedDocuments = swarmUi.agentAttachedDocuments,
                                 precomputedMapReducePlan = activeMapReducePlan
                             )
                         }
@@ -3666,10 +3666,10 @@ fun MyAiApp(
                             accountStatus = if (accountHydration.shouldShowNoApiKeyWarning) "No API account configured" else "Ready to chat",
                             isStreaming = isSending,
                             isSwarmRunning = isSwarmRunning,
-                            swarmPreset = swarmConfig.preset,
+                            swarmPreset = swarmUi.swarmConfig.preset,
                             onSelectSwarmPreset = { newPreset ->
-                                val updated = swarmConfig.copy(preset = newPreset)
-                                swarmConfig = updated
+                                val updated = swarmUi.swarmConfig.copy(preset = newPreset)
+                                swarmUi.swarmConfig = updated
                                 scope.launch(Dispatchers.IO) { runCatching { swarmPreferencesStore.saveConfig(updated) } }
                             },
                             swarmPreFlightEstimate = preFlight,
@@ -3755,9 +3755,9 @@ fun MyAiApp(
                                     InterruptedResponseCard(
                                         title = if (timedOut) "Agent Swarm paused" else "Agent Swarm interrupted",
                                         buttonText = "Retry Swarm",
-                                        enabled = swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true) && !isSending && !isSwarmRunning,
-                                        disabledHint = if (swarmReadyKeysCount <= 0 || swarmReadiness?.isLaunchable == false) {
-                                            swarmReadiness?.blockingReason ?: "Add or enable a ready Gemini API key to retry in Agent Swarm."
+                                        enabled = swarmUi.swarmReadyKeysCount > 0 && (swarmUi.swarmReadiness?.isLaunchable ?: true) && !isSending && !isSwarmRunning,
+                                        disabledHint = if (swarmUi.swarmReadyKeysCount <= 0 || swarmUi.swarmReadiness?.isLaunchable == false) {
+                                            swarmUi.swarmReadiness?.blockingReason ?: "Add or enable a ready Gemini API key to retry in Agent Swarm."
                                         } else null,
                                         subtitle = if (retry.attachedDocuments.isNotEmpty()) {
                                             "The Agent Map-Reduce run was interrupted. Retry with your attached documents without duplicating the message."
@@ -3781,9 +3781,9 @@ fun MyAiApp(
                                     InterruptedResponseCard(
                                         title = if (timedOut) "Agent Swarm paused" else "Agent Swarm interrupted",
                                         buttonText = "Retry Swarm",
-                                        enabled = swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true) && !isSending && !isSwarmRunning,
-                                        disabledHint = if (swarmReadyKeysCount <= 0 || swarmReadiness?.isLaunchable == false) {
-                                            swarmReadiness?.blockingReason ?: "Add or enable a ready Gemini API key to retry in Agent Swarm."
+                                        enabled = swarmUi.swarmReadyKeysCount > 0 && (swarmUi.swarmReadiness?.isLaunchable ?: true) && !isSending && !isSwarmRunning,
+                                        disabledHint = if (swarmUi.swarmReadyKeysCount <= 0 || swarmUi.swarmReadiness?.isLaunchable == false) {
+                                            swarmUi.swarmReadiness?.blockingReason ?: "Add or enable a ready Gemini API key to retry in Agent Swarm."
                                         } else null,
                                         subtitle = if (timedOut) {
                                             "Android paused this Agent Swarm run at the OS time limit. Retry in Agent Swarm without duplicating the message."
@@ -3794,18 +3794,18 @@ fun MyAiApp(
                                             val recentTurns = messages.takeWhile { it.id != interrupted.id }
                                                 .takeLast(6).map { it.role to it.content }
                                             val squadForRetry = record.customSquadId?.let { id ->
-                                                customSquads.firstOrNull { it.id == id }
+                                                swarmUi.customSquads.firstOrNull { it.id == id }
                                             }
                                             generationOwner.retrySwarmFromPersistedRecord(
                                                 record = record,
-                                                baseConfig = swarmConfig,
+                                                baseConfig = swarmUi.swarmConfig,
                                                 accounts = accounts,
                                                 preferredAccountId = selectedAccountId,
                                                 activeChatModelId = selectedModelId,
                                                 recentChatTurns = recentTurns,
                                                 chatSystemInstruction = currentModelSettings?.systemInstruction.orEmpty(),
                                                 chatSafetySettings = currentModelSettings?.safetySettings.orEmpty(),
-                                                customAgentSafetySettings = customAgentSafetySettings,
+                                                customAgentSafetySettings = swarmUi.customAgentSafetySettings,
                                                 customSquad = squadForRetry,
                                                 onBackgroundServiceStart = { startSwarmBackgroundServiceSafely(context, appContext) }
                                             )
