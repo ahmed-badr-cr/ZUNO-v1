@@ -3456,6 +3456,12 @@ fun MyAiApp(
             }
             Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
                 Box(Modifier.fillMaxSize()) {
+                LaunchedEffect(conversationPreferences) {
+                    val saved = conversationPreferences.getString("memory_suggestion_model_id", "").orEmpty().trim()
+                    generationOwner.memorySuggestionModelId.value =
+                        if (saved.isNotBlank() && ModelCapabilityRegistry.find(saved) != null) saved else ""
+                }
+
                 if (showSettings) {
                     SettingsScreen(
                         modifier = Modifier.fillMaxSize().padding(innerPadding)
@@ -3591,6 +3597,12 @@ fun MyAiApp(
                         onSuggestionsEnabledChange = { enabled ->
                             memorySuggestionsEnabled = enabled
                             conversationPreferences.edit().putBoolean("memory_suggestions_enabled", enabled).apply()
+                        },
+                        memorySuggestionModelId = generationOwner.memorySuggestionModelId.value,
+                        onMemorySuggestionModelIdChange = { selected ->
+                            val sanitized = selected.trim().takeIf { it.isNotBlank() && ModelCapabilityRegistry.find(it) != null }.orEmpty()
+                            generationOwner.memorySuggestionModelId.value = sanitized
+                            conversationPreferences.edit().putString("memory_suggestion_model_id", sanitized).apply()
                         },
                         memoryStatus = memoryStatus,
                         onAddMemory = { title, content -> scope.launch { runCatching { localData.addMemory(title, content) }.onFailure { memoryStatus = it.message } } },
