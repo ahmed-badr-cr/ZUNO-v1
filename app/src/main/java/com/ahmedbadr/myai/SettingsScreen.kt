@@ -236,7 +236,9 @@ internal fun SettingsScreen(
     autoCompactEnabled: Boolean = true,
     onAutoCompactEnabledChange: (Boolean) -> Unit = {},
     contextWorkingCeiling: Int = DEFAULT_CONTEXT_WORKING_CEILING,
-    onContextWorkingCeilingChange: (Int) -> Unit = {}
+    onContextWorkingCeilingChange: (Int) -> Unit = {},
+    memorySuggestionModelId: String = "",
+    onMemorySuggestionModelIdChange: (String) -> Unit = {}
 ) {
     var accountMenuExpanded by remember { mutableStateOf(false) }
     var accountButtonWidthPx by remember { mutableIntStateOf(0) }
@@ -809,7 +811,9 @@ internal fun SettingsScreen(
             onAccept = onAcceptMemory,
             onReject = onRejectMemory,
             onClearAll = onClearMemories,
-            memoryStatus = memoryStatus
+            memoryStatus = memoryStatus,
+            suggestionModelId = memorySuggestionModelId,
+            onSuggestionModelIdChange = onMemorySuggestionModelIdChange
         )
 
 
