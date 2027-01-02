@@ -83,6 +83,35 @@ class ZunoFatalCrashLoggerTest {
         assertFalse(report.contains("Throwable[2]:"))
     }
 
+    @Test
+    fun filterLogcatLinesForPidKeepsOnlyCurrentProcessAndDropsBanners() {
+        val raw = """
+            12-31 09:36:40.456 28645 28645 E AndroidRuntime: FATAL EXCEPTION: main
+            --------- beginning of crash
+            01-02 13:45:08.100 31022 31022 E AndroidRuntime: FATAL EXCEPTION: main
+            01-02 13:45:08.101 31022 31030 W Zuno: current process warning
+            01-02 13:45:08.102 28645 28645 E AndroidRuntime: stale crash detail
+        """.trimIndent()
+
+        val filtered = filterLogcatLinesForPid(raw, 31022)
+
+        assertTrue(filtered.contains("31022 31022 E AndroidRuntime"))
+        assertTrue(filtered.contains("31022 31030 W Zuno"))
+        assertFalse(filtered.contains("28645"))
+        assertFalse(filtered.contains("beginning of crash"))
+        assertEquals(2, filtered.lines().size)
+    }
+
+    @Test
+    fun filterLogcatLinesForPidReturnsEmptyWhenNoPidMatches() {
+        val raw = """
+            12-31 09:36:40.456 28645 28645 E AndroidRuntime: old crash
+            --------- beginning of crash
+        """.trimIndent()
+
+        assertEquals("", filterLogcatLinesForPid(raw, 31022))
+    }
+
     private class LinkedCause(message: String) : RuntimeException(message) {
         var next: Throwable? = null
         override val cause: Throwable? get() = next
