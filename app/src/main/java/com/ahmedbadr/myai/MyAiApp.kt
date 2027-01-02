@@ -3166,9 +3166,16 @@ fun MyAiApp(
             try {
                 val removed = localData.deleteMessagesAfter(userMessage.id)
                 reconcileContextCheckpointAfterMutation(userMessage.conversationId, editedMessageId = null)
-                if (!generationOwner.isCurrentRun(prepRunId)) return@launchPreparation
                 val removedIds = removed.map { it.id }.toSet()
-                if (removedIds.isNotEmpty()) conversationSwarmTraces = conversationSwarmTraces - removedIds
+                if (removedIds.isNotEmpty()) {
+                    conversationSwarmTraces = conversationSwarmTraces - removedIds
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            swarmBlackBoxStore.deleteTracesForMessages(userMessage.conversationId, removedIds)
+                        }
+                    }
+                }
+                if (!generationOwner.isCurrentRun(prepRunId)) return@launchPreparation
                 val stillReferencedNames = localData.observeMessages(userMessage.conversationId).first().flatMap { stored ->
                     stored.attachmentsJson?.let(imageStore::decodeMetadata).orEmpty()
                 }.map { it.fileName }.toSet()
