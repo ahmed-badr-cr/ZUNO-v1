@@ -2378,8 +2378,8 @@ fun MyAiApp(
         draft = ""
         selectedImages = emptyList<StoredGeminiImage>()
         selectedDocuments = emptyList<StoredGeminiDocument>()
-        agentAttachedDocuments = emptyList()
-        agentDocumentError = null
+        swarmUi.agentAttachedDocuments = emptyList()
+        swarmUi.agentDocumentError = null
         editingMessageId = null
         editingOriginalImageNames = emptySet()
         editingOriginalDocumentNames = emptySet()
@@ -2742,7 +2742,7 @@ fun MyAiApp(
                         reconcileContextCheckpointAfterMutation(conversationId, editedMessageId = editingId)
                         val removedIds = removed.map { it.id }.toSet()
                         if (removedIds.isNotEmpty()) {
-                            conversationSwarmTraces = conversationSwarmTraces - removedIds
+                            swarmUi.conversationSwarmTraces = swarmUi.conversationSwarmTraces - removedIds
                             withContext(Dispatchers.IO) {
                                 runCatching { swarmBlackBoxStore.deleteTracesForMessages(conversationId, removedIds) }
                             }
