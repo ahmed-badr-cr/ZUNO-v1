@@ -317,6 +317,7 @@ private fun CustomSquadCard(
                         if (active) {
                             Surface(
                                 onClick = onSelect,
+                                enabled = !isBusy,
                                 shape = ZunoDesignTokens.PillShape,
                                 color = ZunoDesignTokens.AgentAccentContainer,
                                 border = BorderStroke(1.dp, ZunoDesignTokens.AgentAccentBorder),
@@ -330,13 +331,13 @@ private fun CustomSquadCard(
                             }
                         } else {
                             ZunoPrimaryButton(
-                                text = "Use Squad", onClick = onSelect,
+                                text = "Use Squad", onClick = onSelect, enabled = !isBusy,
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                         TextButton(onClick = onClone, enabled = !isBusy) { Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp)); Text("Clone", maxLines = 1) }
                         if (!squad.isBuiltIn) {
-                            TextButton(onClick = onEdit) { Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp)); Text("Edit", maxLines = 1) }
+                            TextButton(onClick = onEdit, enabled = !isBusy) { Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp)); Text("Edit", maxLines = 1) }
                             TextButton(
                                 onClick = onRequestDelete,
                                 enabled = !isBusy,
@@ -421,9 +422,19 @@ internal fun CustomSquadEditorSheet(
     }
     val validationHint = resolveSquadEditorValidationHint(name, members)
     val latestIsSaving by rememberUpdatedState(isSaving)
+    val latestIsDirty by rememberUpdatedState(isDirty)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { target -> !latestIsSaving || target != SheetValue.Hidden }
+        confirmValueChange = { target ->
+            when {
+                target == SheetValue.Hidden && latestIsSaving -> false
+                target == SheetValue.Hidden && latestIsDirty -> {
+                    showDiscardConfirm = true
+                    false
+                }
+                else -> true
+            }
+        }
     )
 
     ModalBottomSheet(
