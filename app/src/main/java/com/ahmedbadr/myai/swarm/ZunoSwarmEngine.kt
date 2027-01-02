@@ -1691,7 +1691,7 @@ internal class ZunoSwarmEngine(
                         )
                     }
                     runCatching { withContext(ioDispatcher) { blackBoxStore?.saveTrace(trace) } }
-                    return SwarmRunOutcome(
+                    return@withContext SwarmRunOutcome(
                         finalText = finalText, trace = trace, groundingMetadata = groundingMetadata,
                         judgeModelId = judgeModel.id, partialSynthesis = partialSynthesis,
                         skippedFollowUpWave = skippedFollowUpWave
