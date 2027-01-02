@@ -3428,15 +3428,15 @@ fun MyAiApp(
                         accounts = accounts,
                         selectedAccountId = selectedAccountId,
                         smartApiPoolEnabled = smartApiPoolEnabled,
-                        poolHealthAccounts = poolHealthAccounts,
-                        poolHealthNowMillis = poolHealthNowMillis,
-                        poolUsageSummary = poolUsageSummary,
+                        poolHealthAccounts = poolHealthUi.poolHealthAccounts,
+                        poolHealthNowMillis = poolHealthUi.poolHealthNowMillis,
+                        poolUsageSummary = poolHealthUi.poolUsageSummary,
                         onResetAccountCooldowns = { targetAccountId ->
                             scope.launch {
                                 withContext(Dispatchers.IO) {
                                     smartApiPool.clearCooldowns(targetAccountId)
                                 }
-                                poolHealthRefreshTrigger++
+                                poolHealthUi.poolHealthRefreshTrigger++
                             }
                         },
                         autoCompactEnabled = autoCompactEnabled,
@@ -3455,7 +3455,7 @@ fun MyAiApp(
                                 val resetCount = withContext(Dispatchers.IO) {
                                     smartApiPool.clearAllCooldowns(accounts.map { it.id })
                                 }
-                                poolHealthRefreshTrigger++
+                                poolHealthUi.poolHealthRefreshTrigger++
                                 val message = if (resetCount > 0) {
                                     "Reset cooldowns for $resetCount account${if (resetCount == 1) "" else "s"}."
                                 } else {
@@ -3487,33 +3487,33 @@ fun MyAiApp(
                             deleteApiAccountError = null
                         },
                         capability = selectedCapability,
-                        usageSnapshot = selectedUsageSnapshot,
-                        thinkingLevel = thinkingLevel,
-                        onThinkingLevelChange = { thinkingLevel = it },
-                        maxOutputTokens = maxOutputTokensText,
-                        onMaxOutputTokensChange = { maxOutputTokensText = it },
-                        temperature = temperatureText,
-                        onTemperatureChange = { temperatureText = it },
-                        topP = topPText,
-                        onTopPChange = { topPText = it },
-                        topK = topKText,
-                        onTopKChange = { topKText = it },
-                        systemInstruction = systemInstructionText,
-                        onSystemInstructionChange = { systemInstructionText = it },
-                        stopSequences = stopSequencesText,
-                        onStopSequencesChange = { stopSequencesText = it },
-                        seed = seedText,
-                        onSeedChange = { seedText = it },
-                        presencePenalty = presencePenaltyText,
-                        onPresencePenaltyChange = { presencePenaltyText = it },
-                        frequencyPenalty = frequencyPenaltyText,
-                        onFrequencyPenaltyChange = { frequencyPenaltyText = it },
-                        thinkingBudget = thinkingBudgetText,
-                        onThinkingBudgetChange = { thinkingBudgetText = it },
-                        creativity = creativity,
-                        onCreativityChange = { creativity = it },
-                        safetySettings = safetySettings,
-                        onSafetySettingsChange = { safetySettings = it },
+                        usageSnapshot = poolHealthUi.selectedUsageSnapshot,
+                        thinkingLevel = modelSettingsForm.thinkingLevel,
+                        onThinkingLevelChange = { modelSettingsForm.thinkingLevel = it },
+                        maxOutputTokens = modelSettingsForm.maxOutputTokensText,
+                        onMaxOutputTokensChange = { modelSettingsForm.maxOutputTokensText = it },
+                        temperature = modelSettingsForm.temperatureText,
+                        onTemperatureChange = { modelSettingsForm.temperatureText = it },
+                        topP = modelSettingsForm.topPText,
+                        onTopPChange = { modelSettingsForm.topPText = it },
+                        topK = modelSettingsForm.topKText,
+                        onTopKChange = { modelSettingsForm.topKText = it },
+                        systemInstruction = modelSettingsForm.systemInstructionText,
+                        onSystemInstructionChange = { modelSettingsForm.systemInstructionText = it },
+                        stopSequences = modelSettingsForm.stopSequencesText,
+                        onStopSequencesChange = { modelSettingsForm.stopSequencesText = it },
+                        seed = modelSettingsForm.seedText,
+                        onSeedChange = { modelSettingsForm.seedText = it },
+                        presencePenalty = modelSettingsForm.presencePenaltyText,
+                        onPresencePenaltyChange = { modelSettingsForm.presencePenaltyText = it },
+                        frequencyPenalty = modelSettingsForm.frequencyPenaltyText,
+                        onFrequencyPenaltyChange = { modelSettingsForm.frequencyPenaltyText = it },
+                        thinkingBudget = modelSettingsForm.thinkingBudgetText,
+                        onThinkingBudgetChange = { modelSettingsForm.thinkingBudgetText = it },
+                        creativity = modelSettingsForm.creativity,
+                        onCreativityChange = { modelSettingsForm.creativity = it },
+                        safetySettings = modelSettingsForm.safetySettings,
+                        onSafetySettingsChange = { modelSettingsForm.safetySettings = it },
                         hasUnsavedModelChanges = hasUnsavedModelChanges,
                         onSaveModelSettings = { saveModelSettingsDraft(it) },
                         onResetModelSettings = {
@@ -3522,20 +3522,20 @@ fun MyAiApp(
                                 try {
                                     localData.resetModelSettings(selectedModelId)
                                     val defaults = ModelCapabilityRegistry.defaultSettings(selectedModelId)
-                                    thinkingLevel = defaults.thinkingLevel
-                                    maxOutputTokensText = defaults.maxOutputTokens.toString()
-                                    temperatureText = defaults.temperature?.toString().orEmpty()
-                                    topPText = defaults.topP?.toString().orEmpty()
-                                    topKText = defaults.topK?.toString().orEmpty()
-                                    systemInstructionText = defaults.systemInstruction
-                                    stopSequencesText = defaults.stopSequences.joinToString("\n")
-                                    seedText = defaults.seed?.toString().orEmpty()
-                                    presencePenaltyText = defaults.presencePenalty?.toString().orEmpty()
-                                    frequencyPenaltyText = defaults.frequencyPenalty?.toString().orEmpty()
-                                    thinkingBudgetText = defaults.thinkingBudget?.toString().orEmpty()
-                                    includeThoughts = defaults.includeThoughts
-                                    creativity = defaults.creativity
-                                    safetySettings = defaults.safetySettings
+                                    modelSettingsForm.thinkingLevel = defaults.thinkingLevel
+                                    modelSettingsForm.maxOutputTokensText = defaults.maxOutputTokens.toString()
+                                    modelSettingsForm.temperatureText = defaults.temperature?.toString().orEmpty()
+                                    modelSettingsForm.topPText = defaults.topP?.toString().orEmpty()
+                                    modelSettingsForm.topKText = defaults.topK?.toString().orEmpty()
+                                    modelSettingsForm.systemInstructionText = defaults.systemInstruction
+                                    modelSettingsForm.stopSequencesText = defaults.stopSequences.joinToString("\n")
+                                    modelSettingsForm.seedText = defaults.seed?.toString().orEmpty()
+                                    modelSettingsForm.presencePenaltyText = defaults.presencePenalty?.toString().orEmpty()
+                                    modelSettingsForm.frequencyPenaltyText = defaults.frequencyPenalty?.toString().orEmpty()
+                                    modelSettingsForm.thinkingBudgetText = defaults.thinkingBudget?.toString().orEmpty()
+                                    modelSettingsForm.includeThoughts = defaults.includeThoughts
+                                    modelSettingsForm.creativity = defaults.creativity
+                                    modelSettingsForm.safetySettings = defaults.safetySettings
                                     Toast.makeText(context, "Model settings reset to defaults.", Toast.LENGTH_SHORT).show()
                                 } catch (error: Exception) {
                                     modelSettingsErrorText = error.message?.takeIf { it.isNotBlank() }
@@ -3596,9 +3596,9 @@ fun MyAiApp(
                             Toast.makeText(context, "Privacy notices restored.", Toast.LENGTH_SHORT).show()
                         }
                     )
-                    if (showDiscardModelChangesDialog) {
+                    if (poolHealthUi.showDiscardModelChangesDialog) {
                         ZunoAlertDialog(
-                            onDismissRequest = { showDiscardModelChangesDialog = false },
+                            onDismissRequest = { poolHealthUi.showDiscardModelChangesDialog = false },
                             title = "Discard unsaved model changes?",
                             icon = Icons.Rounded.EditNote,
                             isDestructive = true,
@@ -3606,14 +3606,14 @@ fun MyAiApp(
                                 Text("You have unsaved changes for ${selectedCapability.displayName}. Save them before leaving or discard them?")
                             },
                             dismissButton = {
-                                ZunoDialogCancelButton(text = "Cancel", onClick = { showDiscardModelChangesDialog = false })
+                                ZunoDialogCancelButton(text = "Cancel", onClick = { poolHealthUi.showDiscardModelChangesDialog = false })
                             },
                             confirmButton = {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     TextButton(
                                         onClick = {
                                             discardUnsavedModelChanges()
-                                            showDiscardModelChangesDialog = false
+                                            poolHealthUi.showDiscardModelChangesDialog = false
                                             stopSettingsTtsPreview()
                                             showSettings = false
                                         },
@@ -3621,14 +3621,14 @@ fun MyAiApp(
                                     ) { Text("Discard") }
                                     ZunoDialogPrimaryButton(
                                         text = "Save",
-                                        enabled = isModelSettingsDraftValid(selectedCapability, thinkingLevel, maxOutputTokensText, thinkingBudgetText),
+                                        enabled = isModelSettingsDraftValid(selectedCapability, modelSettingsForm.thinkingLevel, modelSettingsForm.maxOutputTokensText, modelSettingsForm.thinkingBudgetText),
                                         onClick = {
                                             val built = buildModelGenerationSettingsFromDraft(
-                                                selectedCapability, thinkingLevel, maxOutputTokensText, thinkingBudgetText,
-                                                systemInstructionText, creativity, safetySettings
+                                                selectedCapability, modelSettingsForm.thinkingLevel, modelSettingsForm.maxOutputTokensText, modelSettingsForm.thinkingBudgetText,
+                                                modelSettingsForm.systemInstructionText, modelSettingsForm.creativity, modelSettingsForm.safetySettings
                                             )
                                             if (built != null) {
-                                                showDiscardModelChangesDialog = false
+                                                poolHealthUi.showDiscardModelChangesDialog = false
                                                 saveModelSettingsDraft(built, closeSettingsOnSuccess = true)
                                             }
                                         }
