@@ -1,5 +1,8 @@
 package com.ahmedbadr.myai
 
+import com.ahmedbadr.myai.app.ModelSettingsFormState
+import com.ahmedbadr.myai.app.PoolHealthUiHolder
+
 
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.background
@@ -1745,11 +1748,7 @@ fun MyAiApp(
     val selectedCapability = remember(selectedModelId) {
         ModelCapabilityRegistry.require(selectedModelId)
     }
-    var poolHealthRefreshTrigger by remember { mutableStateOf(0) }
-    var selectedUsageSnapshot by remember { mutableStateOf<ModelUsageSnapshot?>(null) }
-    var poolUsageSummary by remember { mutableStateOf<PoolAggregateUsageSummary?>(null) }
-    var poolHealthAccounts by remember { mutableStateOf<List<PoolAccountHealthUi>>(emptyList<PoolAccountHealthUi>()) }
-    var poolHealthNowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    val poolHealthUi = remember { PoolHealthUiHolder() }
     val monitoredPoolModels = remember(selectedCapability) {
         listOf(
             PoolMonitoredModel("Chat · ${selectedCapability.displayName}", selectedCapability.id),
@@ -1767,7 +1766,7 @@ fun MyAiApp(
         selectedAccountId,
         selectedCapability,
         monitoredPoolModels,
-        poolHealthRefreshTrigger,
+        poolHealthUi.poolHealthRefreshTrigger,
         isAppStarted
     ) {
         if (showSettings && isAppStarted) {
@@ -1788,10 +1787,10 @@ fun MyAiApp(
                     )
                     SettingsPoolRefresh(now, selectedSnap, accountHealthList, summary)
                 }
-                poolHealthNowMillis = result.nowMillis
-                selectedUsageSnapshot = result.selectedUsageSnapshot
-                poolHealthAccounts = result.accounts
-                poolUsageSummary = result.summary
+                poolHealthUi.poolHealthNowMillis = result.nowMillis
+                poolHealthUi.selectedUsageSnapshot = result.selectedUsageSnapshot
+                poolHealthUi.poolHealthAccounts = result.accounts
+                poolHealthUi.poolUsageSummary = result.summary
                 delay(1_000)
             }
         }
@@ -1802,59 +1801,19 @@ fun MyAiApp(
     val persistedModelSettings = remember(selectedModelId, modelSettingsEntity?.settingsJson) {
         ModelSettingsCodec.decode(selectedModelId, modelSettingsEntity?.settingsJson)
     }
-    var showDiscardModelChangesDialog by remember { mutableStateOf(false) }
-    var thinkingLevel by remember(selectedModelId, modelSettingsEntity?.settingsJson) {
-        mutableStateOf(persistedModelSettings.thinkingLevel)
+    val modelSettingsForm = remember(selectedModelId, modelSettingsEntity?.settingsJson) {
+        ModelSettingsFormState(persistedModelSettings)
     }
-    var maxOutputTokensText by remember(selectedModelId, modelSettingsEntity?.settingsJson) {
-        mutableStateOf(persistedModelSettings.maxOutputTokens.toString())
-    }
-    var temperatureText by remember(selectedModelId, modelSettingsEntity?.settingsJson) {
-        mutableStateOf(persistedModelSettings.temperature?.toString().orEmpty())
-    }
-    var topPText by remember(selectedModelId, modelSettingsEntity?.settingsJson) {
-        mutableStateOf(persistedModelSettings.topP?.toString().orEmpty())
-    }
-    var topKText by remember(selectedModelId, modelSettingsEntity?.settingsJson) {
-        mutableStateOf(persistedModelSettings.topK?.toString().orEmpty())
-    }
-    var systemInstructionText by remember(selectedModelId, modelSettingsEntity?.settingsJson) {
-        mutableStateOf(persistedModelSettings.systemInstruction)
-    }
-    var stopSequencesText by remember(selectedModelId, modelSettingsEntity?.settingsJson) {
-        mutableStateOf(persistedModelSettings.stopSequences.joinToString("\n"))
-    }
-    var seedText by remember(selectedModelId, modelSettingsEntity?.settingsJson) {
-        mutableStateOf(persistedModelSettings.seed?.toString().orEmpty())
-    }
-    var presencePenaltyText by remember(selectedModelId, modelSettingsEntity?.settingsJson) {
-        mutableStateOf(persistedModelSettings.presencePenalty?.toString().orEmpty())
-    }
-    var frequencyPenaltyText by remember(selectedModelId, modelSettingsEntity?.settingsJson) {
-        mutableStateOf(persistedModelSettings.frequencyPenalty?.toString().orEmpty())
-    }
-    var thinkingBudgetText by remember(selectedModelId, modelSettingsEntity?.settingsJson) {
-        mutableStateOf(persistedModelSettings.thinkingBudget?.toString().orEmpty())
-    }
-    var includeThoughts by remember(selectedModelId, modelSettingsEntity?.settingsJson) {
-        mutableStateOf(persistedModelSettings.includeThoughts)
-    }
-    var creativity by remember(selectedModelId, modelSettingsEntity?.settingsJson) {
-        mutableStateOf(persistedModelSettings.creativity)
-    }
-    var safetySettings by remember(selectedModelId, modelSettingsEntity?.settingsJson) {
-        mutableStateOf(persistedModelSettings.safetySettings)
-    }
-    val hasUnsavedModelChanges = remember(selectedCapability, persistedModelSettings, thinkingLevel, maxOutputTokensText, thinkingBudgetText, systemInstructionText, creativity, safetySettings) {
+    val hasUnsavedModelChanges = remember(selectedCapability, persistedModelSettings, modelSettingsForm.thinkingLevel, modelSettingsForm.maxOutputTokensText, modelSettingsForm.thinkingBudgetText, modelSettingsForm.systemInstructionText, modelSettingsForm.creativity, modelSettingsForm.safetySettings) {
         hasUnsavedModelSettingsChanges(
             capability = selectedCapability,
             persisted = persistedModelSettings,
-            thinkingLevel = thinkingLevel,
-            maxOutputTokensText = maxOutputTokensText,
-            thinkingBudgetText = thinkingBudgetText,
-            systemInstruction = systemInstructionText,
-            creativity = creativity,
-            safetySettings = safetySettings
+            thinkingLevel = modelSettingsForm.thinkingLevel,
+            maxOutputTokensText = modelSettingsForm.maxOutputTokensText,
+            thinkingBudgetText = modelSettingsForm.thinkingBudgetText,
+            systemInstruction = modelSettingsForm.systemInstructionText,
+            creativity = modelSettingsForm.creativity,
+            safetySettings = modelSettingsForm.safetySettings
         )
     }
 
@@ -1888,12 +1847,12 @@ fun MyAiApp(
     }
 
     fun discardUnsavedModelChanges() {
-        thinkingLevel = persistedModelSettings.thinkingLevel
-        maxOutputTokensText = persistedModelSettings.maxOutputTokens.toString()
-        thinkingBudgetText = persistedModelSettings.thinkingBudget?.toString().orEmpty()
-        systemInstructionText = persistedModelSettings.systemInstruction
-        creativity = persistedModelSettings.creativity
-        safetySettings = persistedModelSettings.safetySettings
+        modelSettingsForm.thinkingLevel = persistedModelSettings.thinkingLevel
+        modelSettingsForm.maxOutputTokensText = persistedModelSettings.maxOutputTokens.toString()
+        modelSettingsForm.thinkingBudgetText = persistedModelSettings.thinkingBudget?.toString().orEmpty()
+        modelSettingsForm.systemInstructionText = persistedModelSettings.systemInstruction
+        modelSettingsForm.creativity = persistedModelSettings.creativity
+        modelSettingsForm.safetySettings = persistedModelSettings.safetySettings
         modelSettingsErrorText = null
     }
 
@@ -1940,33 +1899,33 @@ fun MyAiApp(
         }
     }
 
-    val currentModelSettings = maxOutputTokensText.toIntOrNull()?.let { outputLimit ->
+    val currentModelSettings = modelSettingsForm.maxOutputTokensText.toIntOrNull()?.let { outputLimit ->
         runCatching {
             ModelCapabilityRegistry.validate(
                 selectedModelId,
                 ModelGenerationSettings(
-                    thinkingLevel = if (selectedCapability.supportsThinking) thinkingLevel else "",
+                    thinkingLevel = if (selectedCapability.supportsThinking) modelSettingsForm.thinkingLevel else "",
                     maxOutputTokens = outputLimit,
-                    temperature = if (selectedCapability.supportsSampling) temperatureText.toDoubleOrNull() else null,
-                    topP = if (selectedCapability.supportsSampling) topPText.toDoubleOrNull() else null,
-                    topK = if (selectedCapability.supportsSampling) topKText.toIntOrNull() else null,
-                    systemInstruction = if (selectedCapability.supportsSystemInstruction) systemInstructionText else "",
-                    stopSequences = if (selectedCapability.supportsStopSequences) stopSequencesText.lines().map { it.trim() }.filter { it.isNotEmpty() } else emptyList<String>(),
+                    temperature = if (selectedCapability.supportsSampling) modelSettingsForm.temperatureText.toDoubleOrNull() else null,
+                    topP = if (selectedCapability.supportsSampling) modelSettingsForm.topPText.toDoubleOrNull() else null,
+                    topK = if (selectedCapability.supportsSampling) modelSettingsForm.topKText.toIntOrNull() else null,
+                    systemInstruction = if (selectedCapability.supportsSystemInstruction) modelSettingsForm.systemInstructionText else "",
+                    stopSequences = if (selectedCapability.supportsStopSequences) modelSettingsForm.stopSequencesText.lines().map { it.trim() }.filter { it.isNotEmpty() } else emptyList<String>(),
                     seed = if (selectedCapability.supportsSeed) {
-                        if (seedText.isBlank()) null else seedText.toIntOrNull() ?: -1
+                        if (modelSettingsForm.seedText.isBlank()) null else modelSettingsForm.seedText.toIntOrNull() ?: -1
                     } else null,
                     presencePenalty = if (selectedCapability.supportsPenalties) {
-                        if (presencePenaltyText.isBlank()) null else presencePenaltyText.toDoubleOrNull() ?: -3.0
+                        if (modelSettingsForm.presencePenaltyText.isBlank()) null else modelSettingsForm.presencePenaltyText.toDoubleOrNull() ?: -3.0
                     } else null,
                     frequencyPenalty = if (selectedCapability.supportsPenalties) {
-                        if (frequencyPenaltyText.isBlank()) null else frequencyPenaltyText.toDoubleOrNull() ?: -3.0
+                        if (modelSettingsForm.frequencyPenaltyText.isBlank()) null else modelSettingsForm.frequencyPenaltyText.toDoubleOrNull() ?: -3.0
                     } else null,
                     thinkingBudget = if (selectedCapability.supportsThinkingBudget) {
-                        if (thinkingBudgetText.isBlank()) null else thinkingBudgetText.toIntOrNull() ?: -1
+                        if (modelSettingsForm.thinkingBudgetText.isBlank()) null else modelSettingsForm.thinkingBudgetText.toIntOrNull() ?: -1
                     } else null,
-                    includeThoughts = selectedCapability.supportsIncludeThoughts && includeThoughts,
-                    creativity = if (selectedCapability.supportsSampling) creativity else "balanced",
-                    safetySettings = if (selectedCapability.supportsSafetySettings) safetySettings else emptyList<ModelSafetySetting>()
+                    includeThoughts = selectedCapability.supportsIncludeThoughts && modelSettingsForm.includeThoughts,
+                    creativity = if (selectedCapability.supportsSampling) modelSettingsForm.creativity else "balanced",
+                    safetySettings = if (selectedCapability.supportsSafetySettings) modelSettingsForm.safetySettings else emptyList<ModelSafetySetting>()
                 )
             )
         }.getOrNull()
@@ -2028,7 +1987,7 @@ fun MyAiApp(
             generationOwner.consumeReturnToChatAfterSwarm()
         }
     }
-    LaunchedEffect(accounts, selectedAccountId, smartApiPoolEnabled, swarmConfig, selectedModelId, isSwarmRunning, poolHealthRefreshTrigger, showSettings) {
+    LaunchedEffect(accounts, selectedAccountId, smartApiPoolEnabled, swarmConfig, selectedModelId, isSwarmRunning, poolHealthUi.poolHealthRefreshTrigger, showSettings) {
         val computedReadiness = if (accounts.isEmpty()) null else {
             withContext(Dispatchers.IO) {
                 val resolved = resolveSwarmModels(swarmConfig, availableSwarmModels, selectedModelId)
