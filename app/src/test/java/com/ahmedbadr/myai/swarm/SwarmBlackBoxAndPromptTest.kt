@@ -287,6 +287,96 @@ class SwarmBlackBoxAndPromptTest {
         assertTrue(store.loadCustomSafetySettings().isEmpty())
     }
 
+
+    @Test
+    fun cleanupOrphanedTracesPrunesStaleAndAllUnpromotedTraces() {
+        val dir = Files.createTempDirectory("swarm-unpromoted-test").toFile()
+        try {
+            var now = 1_700_000_000_000L
+            val store = SwarmBlackBoxStore(dir, clock = { now })
+            val base = SwarmRunTrace(
+                runId = "run-promoted",
+                conversationId = "conv-1",
+                messageId = "msg-valid",
+                recipe = SwarmRecipe.DEEP_RESEARCH,
+                preset = SwarmPreset.BALANCED,
+                query = "query",
+                startedAtMillis = now,
+                completedAtMillis = now
+            )
+            assertTrue(store.saveTrace(base))
+            assertTrue(store.saveTrace(base.copy(runId = "run-stale", messageId = null)))
+            assertTrue(store.saveTrace(base.copy(runId = "run-fresh", messageId = null)))
+            assertTrue(dir.resolve("trace_conv-1__run-stale.json").setLastModified(now - 400_000L))
+            assertTrue(dir.resolve("trace_conv-1__run-fresh.json").setLastModified(now - 10_000L))
+
+            val staleDeleted = store.cleanupOrphanedTraces(
+                validConversationIds = setOf("conv-1"),
+                validMessageIds = setOf("msg-valid"),
+                staleTmpAgeMillis = 300_000L,
+                pruneAllUnpromoted = false
+            )
+            assertEquals(1, staleDeleted)
+            val afterStalePrune = store.loadTracesForConversation("conv-1").map { it.runId }.toSet()
+            assertTrue(afterStalePrune.contains("run-promoted"))
+            assertTrue(afterStalePrune.contains("run-fresh"))
+            assertFalse(afterStalePrune.contains("run-stale"))
+
+            val allUnpromotedDeleted = store.cleanupOrphanedTraces(
+                validConversationIds = setOf("conv-1"),
+                validMessageIds = setOf("msg-valid"),
+                staleTmpAgeMillis = 300_000L,
+                pruneAllUnpromoted = true
+            )
+            assertEquals(1, allUnpromotedDeleted)
+            assertEquals(setOf("run-promoted"), store.loadTracesForConversation("conv-1").map { it.runId }.toSet())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cloneTracesForForkRemapsPromotedTracesAndDeleteTracesForMessagesRemovesTargetedFiles() {
+        val dir = Files.createTempDirectory("swarm-fork-delete-test").toFile()
+        try {
+            val store = SwarmBlackBoxStore(dir)
+            val base = SwarmRunTrace(
+                runId = "r1",
+                conversationId = "conv-src",
+                messageId = "m1",
+                recipe = SwarmRecipe.DEEP_RESEARCH,
+                preset = SwarmPreset.BALANCED,
+                query = "query",
+                startedAtMillis = 1_700_000_000_000L,
+                completedAtMillis = 1_700_000_000_000L
+            )
+            assertTrue(store.saveTrace(base))
+            assertTrue(store.saveTrace(base.copy(runId = "r2", messageId = "m2")))
+            assertTrue(store.saveTrace(base.copy(runId = "r-unpromoted", messageId = null)))
+
+            assertEquals(0, store.cloneTracesForFork("conv-src", "conv-src", mapOf("m1" to "m1-fork")))
+            assertEquals(0, store.cloneTracesForFork("conv-src", "conv-fork", emptyMap()))
+
+            val cloned = store.cloneTracesForFork(
+                "conv-src",
+                "conv-fork",
+                mapOf("m1" to "fork-m1", "m2" to "fork-m2")
+            )
+            assertEquals(2, cloned)
+            val forkedTraces = store.loadTracesForConversation("conv-fork")
+            assertEquals(2, forkedTraces.size)
+            assertTrue(forkedTraces.all { it.conversationId == "conv-fork" })
+            assertEquals(setOf("fork-m1", "fork-m2"), forkedTraces.mapNotNull { it.messageId }.toSet())
+            assertEquals(setOf("m1", "m2"), store.loadTracesForConversation("conv-src").mapNotNull { it.messageId }.toSet())
+
+            val deleted = store.deleteTracesForMessages("conv-src", listOf("m1", "non-existent"))
+            assertEquals(1, deleted)
+            assertEquals(setOf("m2"), store.loadTracesForConversation("conv-src").mapNotNull { it.messageId }.toSet())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     private class FakeSwarmPrefsStore : SwarmKeyValueStore {
         val values = mutableMapOf<String, String>()
         override fun getString(key: String): String? = values[key]
