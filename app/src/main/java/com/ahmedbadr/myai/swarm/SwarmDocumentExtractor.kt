@@ -334,7 +334,7 @@ internal class BoundedCountingInputStream(input: InputStream, private val maxByt
 
     override fun read(): Int {
         val count = super.read()
-        if (count > 0) {
+        if (count >= 0) {
             bytesRead += 1L
             require(bytesRead <= maxBytes) { "Each document must be 20 MB or smaller." }
         }
