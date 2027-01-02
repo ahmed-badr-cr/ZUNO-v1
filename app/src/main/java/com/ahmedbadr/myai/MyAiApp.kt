@@ -2064,7 +2064,11 @@ fun MyAiApp(
                     val persistedMessages = persistedConversations.flatMap { it.messages }
                     val validConversationIds = persistedConversations.map { it.conversation.id }.toSet()
                     val validMessageIds = persistedMessages.map { it.id }.toSet()
-                    swarmBlackBoxStore.cleanupOrphanedTraces(validConversationIds = validConversationIds, validMessageIds = validMessageIds)
+                    swarmBlackBoxStore.cleanupOrphanedTraces(
+                        validConversationIds = validConversationIds,
+                        validMessageIds = validMessageIds,
+                        pruneAllUnpromoted = !isSwarmRunning
+                    )
                     contextCheckpointStore.cleanupOrphanedCheckpoints(validConversationIds = validConversationIds, validMessageIds = validMessageIds)
                     val referencedImageNames = persistedMessages
                         .flatMap { message -> message.attachmentsJson?.let(imageStore::decodeMetadata).orEmpty() }
@@ -2479,11 +2483,22 @@ fun MyAiApp(
                         existingTitles = existingTitles
                     )
                     withContext(Dispatchers.IO) {
-                        runCatching {
-                            val sourceRecord = contextCheckpointStore.loadRecord(conversationId)
-                            val forkedMessages = localData.observeMessages(forked.id).first()
-                            val remapped = remapCheckpointForFork(sourceRecord, split.persistedPrefix, forkedMessages, forked.id)
-                            if (remapped != null) contextCheckpointStore.saveRecord(remapped)
+                        val forkedMessages = runCatching { localData.observeMessages(forked.id).first() }.getOrNull()
+                        if (forkedMessages != null) {
+                            runCatching {
+                                val sourceRecord = contextCheckpointStore.loadRecord(conversationId)
+                                val remapped = remapCheckpointForFork(sourceRecord, split.persistedPrefix, forkedMessages, forked.id)
+                                if (remapped != null) contextCheckpointStore.saveRecord(remapped)
+                            }
+                            runCatching {
+                                val messageIdMap = split.persistedPrefix.zip(forkedMessages)
+                                    .associate { (sourceMessage, forkedMessage) -> sourceMessage.id to forkedMessage.id }
+                                swarmBlackBoxStore.cloneTracesForFork(
+                                    sourceConversationId = conversationId,
+                                    targetConversationId = forked.id,
+                                    messageIdMap = messageIdMap
+                                )
+                            }
                         }
                     }
                     runCatching { imageStore.delete(discardedImages) }
@@ -2761,6 +2776,13 @@ fun MyAiApp(
                             editingId, message, attachmentsJson, ModelSettingsCodec.encode(settings)
                         )
                         reconcileContextCheckpointAfterMutation(conversationId, editedMessageId = editingId)
+                        val removedIds = removed.map { it.id }.toSet()
+                        if (removedIds.isNotEmpty()) {
+                            conversationSwarmTraces = conversationSwarmTraces - removedIds
+                            withContext(Dispatchers.IO) {
+                                runCatching { swarmBlackBoxStore.deleteTracesForMessages(conversationId, removedIds) }
+                            }
+                        }
                         val stillReferencedNames = localData.observeMessages(conversationId).first().flatMap { stored ->
                             stored.attachmentsJson?.let(imageStore::decodeMetadata).orEmpty()
                         }.map { it.fileName }.toSet() + retainedNames
@@ -3088,6 +3110,15 @@ fun MyAiApp(
             try {
                 val removed = localData.deleteMessagesAfter(userMessage.id)
                 reconcileContextCheckpointAfterMutation(userMessage.conversationId, editedMessageId = null)
+                val removedIds = removed.map { it.id }.toSet()
+                if (removedIds.isNotEmpty()) {
+                    conversationSwarmTraces = conversationSwarmTraces - removedIds
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            swarmBlackBoxStore.deleteTracesForMessages(userMessage.conversationId, removedIds)
+                        }
+                    }
+                }
                 if (!generationOwner.isCurrentRun(prepRunId)) return@launchPreparation
                 val stillReferencedNames = localData.observeMessages(userMessage.conversationId).first().flatMap { stored ->
                     stored.attachmentsJson?.let(imageStore::decodeMetadata).orEmpty()
@@ -3135,9 +3166,16 @@ fun MyAiApp(
             try {
                 val removed = localData.deleteMessagesAfter(userMessage.id)
                 reconcileContextCheckpointAfterMutation(userMessage.conversationId, editedMessageId = null)
-                if (!generationOwner.isCurrentRun(prepRunId)) return@launchPreparation
                 val removedIds = removed.map { it.id }.toSet()
-                if (removedIds.isNotEmpty()) conversationSwarmTraces = conversationSwarmTraces - removedIds
+                if (removedIds.isNotEmpty()) {
+                    conversationSwarmTraces = conversationSwarmTraces - removedIds
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            swarmBlackBoxStore.deleteTracesForMessages(userMessage.conversationId, removedIds)
+                        }
+                    }
+                }
+                if (!generationOwner.isCurrentRun(prepRunId)) return@launchPreparation
                 val stillReferencedNames = localData.observeMessages(userMessage.conversationId).first().flatMap { stored ->
                     stored.attachmentsJson?.let(imageStore::decodeMetadata).orEmpty()
                 }.map { it.fileName }.toSet()
@@ -3346,9 +3384,11 @@ fun MyAiApp(
                                                     }.toMap()
                                                     Triple(storedMessages, traces, attachmentLabels)
                                                 }
+                                                val storedMessageIds = snapshot.first.map { it.id }.toSet()
                                                 val tracesByMessageId = snapshot.second.mapNotNull { trace ->
-                                                    trace.messageId?.let { messageId -> messageId to trace }
+                                                    trace.messageId?.takeIf { it in storedMessageIds }?.let { messageId -> messageId to trace }
                                                 }.toMap()
+                                                val matchedTraceCount = tracesByMessageId.size
                                                 val markdownWithoutTrace = formatConversationToMarkdown(
                                                     conversation, snapshot.first, tracesByMessageId,
                                                     snapshot.third, includeTraces = false
@@ -3360,11 +3400,11 @@ fun MyAiApp(
                                                 drawerState.close()
                                                 pendingMarkdownExport = PendingMarkdownExport(
                                                     fileName = buildSafeMarkdownFileName(conversation.title),
-                                                    subtitle = "${snapshot.first.size} messages · ${snapshot.second.size} saved trace(s)",
+                                                    subtitle = "${snapshot.first.size} messages · $matchedTraceCount saved trace(s)",
                                                     markdownWithoutTrace = markdownWithoutTrace,
                                                     markdownWithTrace = markdownWithTrace,
-                                                    hasTrace = snapshot.second.isNotEmpty(),
-                                                    traceCount = snapshot.second.size
+                                                    hasTrace = matchedTraceCount > 0,
+                                                    traceCount = matchedTraceCount
                                                 )
                                             } catch (error: Exception) {
                                                 Toast.makeText(context, error.message ?: "Unable to prepare Markdown export.", Toast.LENGTH_LONG).show()
@@ -3906,6 +3946,7 @@ fun MyAiApp(
                                 subtitle = export.subtitle,
                                 hasTrace = export.hasTrace,
                                 traceCount = export.traceCount,
+                                isBusy = markdownExportLoading,
                                 onDismiss = { pendingMarkdownExport = null },
                                 onSaveFile = { includeTrace ->
                                     pendingMarkdownSaveContent = if (includeTrace) export.markdownWithTrace else export.markdownWithoutTrace
@@ -3916,6 +3957,7 @@ fun MyAiApp(
                                     if (!markdownExportLoading) {
                                         markdownExportLoading = true
                                         val content = if (includeTrace) export.markdownWithTrace else export.markdownWithoutTrace
+                                        pendingMarkdownExport = null
                                         scope.launch {
                                             runCatching {
                                                 val uri = withContext(Dispatchers.IO) {

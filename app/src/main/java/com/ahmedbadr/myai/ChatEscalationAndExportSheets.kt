@@ -74,6 +74,7 @@ import com.ahmedbadr.myai.ui.components.ZunoSheetDragHandle
 import com.ahmedbadr.myai.ui.theme.ZunoDesignTokens
 import com.ahmedbadr.myai.ui.theme.tabularNums
 import java.io.File
+import java.util.UUID
 
 internal fun formatFocusNoteCounter(length: Int, maxChars: Int = 600): String {
     val safeLength = length.coerceAtLeast(0)
@@ -229,6 +230,13 @@ internal fun EscalateToAgentSheet(
                             overflow = TextOverflow.Ellipsis,
                             onTextLayout = { if (it.hasVisualOverflow) replyHasOverflow = true }
                         )
+                        if (replyBody.length > ESCALATION_MAX_REPLY_CHARS) {
+                            Text(
+                                text = "Long reply (${replyBody.length} chars): the first $ESCALATION_MAX_REPLY_CHARS chars will be forwarded with a truncation notice.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         if (replyHasOverflow || replyExpanded || replyBody.length > 160 || replyBody.contains('\n')) {
                             val chevronRotation by animateFloatAsState(
                                 targetValue = if (replyExpanded) 180f else 0f,
@@ -415,7 +423,8 @@ internal fun EscalateToAgentSheet(
 internal fun MarkdownExportSheet(
     fileName: String, subtitle: String, hasTrace: Boolean, traceCount: Int,
     onDismiss: () -> Unit, onSaveFile: (includeTrace: Boolean) -> Unit,
-    onShareFile: (includeTrace: Boolean) -> Unit
+    onShareFile: (includeTrace: Boolean) -> Unit,
+    isBusy: Boolean = false
 ) {
     var includeTrace by remember(fileName, hasTrace) { mutableStateOf(true) }
     ModalBottomSheet(
@@ -512,7 +521,8 @@ internal fun MarkdownExportSheet(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     ZunoSecondaryButton(
                         onClick = { onShareFile(includeTrace) },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        enabled = !isBusy
                     ) {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -520,7 +530,8 @@ internal fun MarkdownExportSheet(
                     }
                     ZunoPrimaryButton(
                         onClick = { onSaveFile(includeTrace) },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        enabled = !isBusy
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -540,10 +551,20 @@ internal fun writeMarkdownFileToCache(context: Context, fileName: String, markdo
     }
     runCatching {
         val cutoff = System.currentTimeMillis() - 6L * 60L * 60L * 1000L
-        exportDirectory.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
+        exportDirectory.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { entry ->
+            if (entry.isDirectory) entry.deleteRecursively() else entry.delete()
+        }
     }
-    val targetFile = File(exportDirectory, safeName)
-    require(targetFile.canonicalFile.parentFile == exportDirectory.canonicalFile) {
+    val uniqueDirName = "${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
+    val runDirectory = File(exportDirectory, uniqueDirName)
+    if (!runDirectory.exists() && !runDirectory.mkdirs()) {
+        throw IllegalStateException("Unable to create Markdown export cache.")
+    }
+    val targetFile = File(runDirectory, safeName)
+    val canonicalExportDir = exportDirectory.canonicalFile
+    val canonicalRunDir = runDirectory.canonicalFile
+    val canonicalTarget = targetFile.canonicalFile
+    require(canonicalRunDir.parentFile == canonicalExportDir && canonicalTarget.parentFile == canonicalRunDir) {
         "Invalid Markdown export file name."
     }
     targetFile.writeBytes(markdownContent.toByteArray(Charsets.UTF_8))

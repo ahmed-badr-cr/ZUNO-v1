@@ -14,6 +14,16 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+internal const val ESCALATION_MAX_QUESTION_CHARS = 4_000
+internal const val ESCALATION_MAX_REPLY_CHARS = 12_000
+internal const val ESCALATION_MAX_FOCUS_NOTE_CHARS = 600
+
+private fun truncateEscalationBlock(text: String, maxChars: Int): String {
+    val trimmed = text.trim()
+    if (trimmed.length <= maxChars) return trimmed
+    return "${trimmed.take(maxChars)}\n[... truncated to $maxChars of ${trimmed.length} chars]"
+}
+
 internal data class UserEscalationMetadata(
     val recipe: SwarmRecipe,
     val customSquadName: String? = null,
@@ -203,13 +213,13 @@ internal fun buildEscalationPayload(
         append(instruction)
         if (!question.isNullOrBlank()) {
             append("\n\nORIGINAL QUESTION:\n")
-            append(question.trim().take(2500))
+            append(truncateEscalationBlock(question, ESCALATION_MAX_QUESTION_CHARS))
         }
         append("\n\nINITIAL CHAT REPLY:\n")
-        append(targetMessage.content.trim().take(5000))
+        append(truncateEscalationBlock(targetMessage.content, ESCALATION_MAX_REPLY_CHARS))
         if (focusNote.isNotBlank()) {
             append("\n\nUSER FOCUS INSTRUCTION:\n")
-            append(focusNote.trim().take(600))
+            append(focusNote.trim().take(ESCALATION_MAX_FOCUS_NOTE_CHARS))
         }
     }
 
@@ -306,6 +316,9 @@ internal fun formatSwarmRoleDisplayLabel(role: SwarmAgentRole): String =
         SwarmAgentRole.REDUCER -> "REDUCER"
     }
 
+private fun escapeHtmlSummaryText(text: String): String =
+    text.replace("<", "&lt;").replace(">", "&gt;")
+
 private fun escapeDetailsCloseTag(text: String): String {
     val lowered = text.lowercase(Locale.US)
     return buildString(text.length) {
@@ -325,7 +338,7 @@ private fun escapeDetailsCloseTag(text: String): String {
 internal fun formatSwarmTraceDetailsMarkdown(trace: SwarmRunTrace): String = buildString {
     append("<details>\n")
     append("<summary>Agent Swarm Trace — ")
-    append(formatSwarmRecipeDisplayLabel(trace.recipe, trace.customSquadName, trace.documentSummaryLabel))
+    append(escapeHtmlSummaryText(formatSwarmRecipeDisplayLabel(trace.recipe, trace.customSquadName, trace.documentSummaryLabel)))
     append(" (")
     append(trace.preset.name.replace('_', ' '))
     append(" · ")
@@ -363,7 +376,8 @@ internal fun formatSwarmTraceDetailsMarkdown(trace: SwarmRunTrace): String = bui
                 append(lane.totalTokens)
                 append("\n\n")
                 val laneText = if (lane.status == SwarmLaneStatus.FAILED ||
-                    lane.status == SwarmLaneStatus.SKIPPED
+                    lane.status == SwarmLaneStatus.SKIPPED ||
+                    lane.status == SwarmLaneStatus.FILTERED_SAFETY
                 ) {
                     lane.errorNote?.takeIf { it.isNotBlank() } ?: lane.outputText
                 } else {
@@ -375,6 +389,21 @@ internal fun formatSwarmTraceDetailsMarkdown(trace: SwarmRunTrace): String = bui
                 }
             }
         }
+    }
+    if (trace.verifiedSources.isNotEmpty()) {
+        append("### Verified Sources\n\n")
+        trace.verifiedSources.forEach { source ->
+            val safeUrl = escapeDetailsCloseTag(source.url)
+            val safeTitle = escapeDetailsCloseTag(source.title)
+                .replace("[", "\\[").replace("]", "\\]")
+                .replace("\n", " ").replace("\r", " ").trim()
+            if (safeTitle.isNotBlank()) {
+                append("- [$safeTitle]($safeUrl)\n")
+            } else {
+                append("- $safeUrl\n")
+            }
+        }
+        append("\n")
     }
     append("</details>")
 }
@@ -453,6 +482,9 @@ internal fun formatConversationToMarkdown(
             if (message.role != "user" && !message.modelId.isNullOrBlank()) {
                 append(" · ")
                 append(message.modelId)
+            }
+            if (message.role != "user" && message.status == "partial") {
+                append(" (Partial)")
             }
             append("\n\n")
             attachmentLabelsByMessageId[message.id]?.takeIf { it.isNotEmpty() }?.let { labels ->

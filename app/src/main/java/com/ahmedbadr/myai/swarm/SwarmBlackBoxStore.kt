@@ -162,11 +162,41 @@ internal class SwarmBlackBoxStore internal constructor(
             ?.count { it.delete() } ?: 0
     }
 
+    fun deleteTracesForMessages(conversationId: String, messageIds: Collection<String>): Int = synchronized(lock) {
+        if (messageIds.isEmpty()) return@synchronized 0
+        var deleted = 0
+        messageIds.asSequence().filter { it.isNotBlank() }.distinct().forEach { messageId ->
+            val file = traceFile(conversationId, messageId)
+            val temp = File(file.parentFile, file.name + ".tmp")
+            if (temp.exists()) temp.delete()
+            if (file.delete()) deleted++
+        }
+        deleted
+    }
+
+    fun cloneTracesForFork(
+        sourceConversationId: String,
+        targetConversationId: String,
+        messageIdMap: Map<String, String>
+    ): Int {
+        if (sourceConversationId == targetConversationId || messageIdMap.isEmpty()) return 0
+        var cloned = 0
+        loadTracesForConversation(sourceConversationId).forEach { trace ->
+            val oldMessageId = trace.messageId ?: return@forEach
+            val targetMessageId = messageIdMap[oldMessageId] ?: return@forEach
+            if (saveTrace(trace.copy(conversationId = targetConversationId, messageId = targetMessageId))) {
+                cloned++
+            }
+        }
+        return cloned
+    }
+
     fun cleanupOrphanedTraces(
         validConversationIds: Set<String>,
         validMessageIds: Set<String>,
         maxFiles: Int = 100,
-        staleTmpAgeMillis: Long = 300_000L
+        staleTmpAgeMillis: Long = 300_000L,
+        pruneAllUnpromoted: Boolean = false
     ): Int = synchronized(lock) {
         var deleted = 0
         val files = tracesDir.listFiles()?.toList().orEmpty()
@@ -175,14 +205,16 @@ internal class SwarmBlackBoxStore internal constructor(
         }.forEach { if (it.delete()) deleted++ }
 
         val jsonFiles = tracesDir.listFiles()?.filter { it.isFile && it.name.endsWith(".json") }.orEmpty()
-        val valid = mutableListOf<Pair<File, SwarmRunTrace>>()
         jsonFiles.forEach { file ->
             val trace = runCatching { decode(file.readText(Charsets.UTF_8)) }.getOrNull()
+            val isStaleUnpromoted = trace != null && trace.messageId == null &&
+                (pruneAllUnpromoted || clock() - file.lastModified() >= staleTmpAgeMillis)
             if (trace == null || trace.conversationId !in validConversationIds ||
-                (trace.messageId != null && trace.messageId !in validMessageIds)
+                (trace.messageId != null && trace.messageId !in validMessageIds) ||
+                isStaleUnpromoted
             ) {
                 if (file.delete()) deleted++
-            } else valid += file to trace
+            }
         }
         val remaining = tracesDir.listFiles()?.filter { it.isFile && it.name.endsWith(".json") }
             ?.sortedBy { it.lastModified() }.orEmpty()
