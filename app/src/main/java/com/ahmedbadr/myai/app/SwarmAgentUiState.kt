@@ -16,7 +16,7 @@ import com.ahmedbadr.myai.swarm.toSwarmModelDescriptor
 import kotlinx.coroutines.flow.MutableStateFlow
 
 @Stable
-class SwarmAgentUiState {
+internal class SwarmAgentUiState {
     val availableSwarmModels = ModelCapabilityRegistry.chatModels.map { it.toSwarmModelDescriptor() }
     var swarmConfig by mutableStateOf(SwarmConfig())
     var agentAttachedDocuments by mutableStateOf<List<SwarmExtractedDocument>>(emptyList())
@@ -39,6 +39,7 @@ class SwarmAgentUiState {
     var escalateTargetMessageId by mutableStateOf<String?>(null)
     var pendingMarkdownSaveContent by mutableStateOf<String?>(null)
     var markdownExportLoading by mutableStateOf(false)
+    var swarmNotificationWarning by mutableStateOf<String?>(null)
     var swarmReadyKeysCount by mutableStateOf(0)
     var swarmReadiness by mutableStateOf<SwarmPreflightReadiness?>(null)
 }
