@@ -879,10 +879,7 @@ internal class ZunoSwarmEngine(
             var networkRetries = 0
             leaseLoop@ while (true) {
                 currentCoroutineContext().ensureActive()
-                val acquired = acquireLease(
-                    request, model.id, laneId, excludedAccountIds,
-                    leaseTtlMillis = SmartApiPool.STREAMING_JUDGE_LEASE_TTL_MILLIS
-                )
+                val acquired = acquireLease(request, model.id, laneId, excludedAccountIds)
                 if (acquired == null) {
                     if (pool.activeLeaseCount(model.id) > 0 && leaseWaits < maxLeaseWaitAttempts) {
                         leaseWaits++
@@ -1131,7 +1128,10 @@ internal class ZunoSwarmEngine(
             )
             leaseLoop@ while (true) {
                 currentCoroutineContext().ensureActive()
-                val acquired = acquireLease(request, model.id, laneId, excludedAccountIds)
+                val acquired = acquireLease(
+                    request, model.id, laneId, excludedAccountIds,
+                    leaseTtlMillis = SmartApiPool.STREAMING_JUDGE_LEASE_TTL_MILLIS
+                )
                 if (acquired == null) {
                     if (pool.activeLeaseCount(model.id) > 0 && leaseWaits < maxLeaseWaitAttempts) {
                         leaseWaits++
