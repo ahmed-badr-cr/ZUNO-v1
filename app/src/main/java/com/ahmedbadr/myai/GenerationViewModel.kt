@@ -220,6 +220,7 @@ internal class GenerationViewModel(
     val errorRecoveryAction = mutableStateOf(ErrorRecoveryAction.NONE)
     val errorIsWarning = mutableStateOf(false)
     val memoryStatus = mutableStateOf<String?>(null)
+    val memorySuggestionModelId = mutableStateOf("")
     val editingMessageId = mutableStateOf<String?>(null)
     val editingOriginalImageNames = mutableStateOf<Set<String>>(emptySet())
     val editingOriginalDocumentNames = mutableStateOf<Set<String>>(emptySet())
@@ -233,6 +234,7 @@ internal class GenerationViewModel(
 
     private var activeJob: Job? = null
     private var preparingJob: Job? = null
+    private var memorySuggestionJob: Job? = null
     private val generationOwnership = GenerationRunOwnership()
     private var activeSwarmEngine: ZunoSwarmEngine? = null
     private var swarmJob: Job? = null
@@ -455,6 +457,8 @@ internal class GenerationViewModel(
     }
 
     fun clearRetryContext() {
+        memorySuggestionJob?.cancel()
+        memorySuggestionJob = null
         swarmGuard.invalidate()
         swarmJob?.cancel()
         swarmJob = null
