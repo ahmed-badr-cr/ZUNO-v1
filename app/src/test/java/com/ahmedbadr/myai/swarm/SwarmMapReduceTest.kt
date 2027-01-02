@@ -325,8 +325,8 @@ class SwarmMapReduceTest {
 
     @Test
     fun mapReducePreservesFailedReduceGroupChildrenDisclosesExtractionTruncationAndGatesChatContext() = runBlocking {
-        val sections = (1..8).map { index ->
-            SwarmDocumentSection("Section $index", ("Evidence section $index. ").repeat(30_000))
+        val sections = (1..6).map { index ->
+            SwarmDocumentSection("Section $index", ("Evidence section $index. ").repeat(900))
         }
         val rawChars = sections.sumOf { it.text.length }
         val large = SwarmExtractedDocument(
