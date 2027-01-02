@@ -15,7 +15,10 @@ internal data class GeminiStreamChunk(
     val errorMessage: String? = null,
     val usage: GeminiUsageMetadata? = null,
     val grounding: GeminiGroundingMetadata? = null,
-    val finishReason: String? = null
+    val finishReason: String? = null,
+    val blockReason: String? = null,
+    val errorStatusCode: Int? = null,
+    val rawErrorPayload: String? = null
 )
 
 /** Parses one JSON data payload from Gemini's streamGenerateContent SSE response. */
@@ -36,21 +39,25 @@ internal object GeminiStreamParser {
 
         val apiError = root.optJSONObject("error")
         if (apiError != null) {
+            val statusCode = apiError.optInt("code", 0).takeIf { it in 400..599 }
             return GeminiStreamChunk(
                 text = "",
                 finished = false,
                 errorMessage = apiError.optString("message").ifBlank { "Gemini streaming request failed" },
-                usage = usage
+                usage = usage,
+                errorStatusCode = statusCode,
+                rawErrorPayload = payload
             )
         }
 
         val candidates = root.optJSONArray("candidates")
         if (candidates == null || candidates.length() == 0) {
-            val reason = root.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty()
+            val reason = root.optJSONObject("promptFeedback")?.optString("blockReason")
+                ?.takeIf { it.isNotBlank() && it != "BLOCK_REASON_UNSPECIFIED" }
             return GeminiStreamChunk(
                 text = "",
-                finished = usage != null && reason.isBlank(),
-                errorMessage = reason.takeIf { it.isNotBlank() },
+                finished = usage != null && reason == null,
+                blockReason = reason,
                 usage = usage
             )
         }

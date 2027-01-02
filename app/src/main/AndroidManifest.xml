@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
+        android:name=".ZunoApplication"
         android:allowBackup="false"
         android:label="ZUNO"
         android:icon="@drawable/zuno_robot"

@@ -7,6 +7,7 @@ import com.ahmedbadr.myai.data.local.entity.MessageEntity
 import com.ahmedbadr.myai.data.repository.LocalDataRepository
 import com.ahmedbadr.myai.data.repository.SecureApiAccountRepository
 import com.ahmedbadr.myai.data.repository.MemorySuggestionGenerator
+import com.ahmedbadr.myai.data.repository.resolveMemorySuggestionModelId
 import com.ahmedbadr.myai.gemini.GeminiChatRepository
 import com.ahmedbadr.myai.gemini.GeminiGenerateContentClient
 import com.ahmedbadr.myai.gemini.GeminiTurn
@@ -220,6 +221,7 @@ internal class GenerationViewModel(
     val errorRecoveryAction = mutableStateOf(ErrorRecoveryAction.NONE)
     val errorIsWarning = mutableStateOf(false)
     val memoryStatus = mutableStateOf<String?>(null)
+    val memorySuggestionModelId = mutableStateOf("")
     val editingMessageId = mutableStateOf<String?>(null)
     val editingOriginalImageNames = mutableStateOf<Set<String>>(emptySet())
     val editingOriginalDocumentNames = mutableStateOf<Set<String>>(emptySet())
@@ -233,6 +235,7 @@ internal class GenerationViewModel(
 
     private var activeJob: Job? = null
     private var preparingJob: Job? = null
+    private var memorySuggestionJob: Job? = null
     private val generationOwnership = GenerationRunOwnership()
     private var activeSwarmEngine: ZunoSwarmEngine? = null
     private var swarmJob: Job? = null
@@ -455,6 +458,8 @@ internal class GenerationViewModel(
     }
 
     fun clearRetryContext() {
+        memorySuggestionJob?.cancel()
+        memorySuggestionJob = null
         swarmGuard.invalidate()
         swarmJob?.cancel()
         swarmJob = null
@@ -1270,7 +1275,8 @@ internal class GenerationViewModel(
         existingMessage: Boolean = false,
         memoryEnabled: Boolean,
         memorySuggestionsEnabled: Boolean,
-        expectedRunId: Long? = null
+        expectedRunId: Long? = null,
+        memorySuggestionModelOverrideId: String? = null
     ) {
         if (pendingSwarmRetry.value?.conversationId == context.conversationId) {
             pendingSwarmRetry.value = null
@@ -1296,6 +1302,11 @@ internal class GenerationViewModel(
         partialSaved.value = false
         retryContext.value = context
         isSending.value = true
+        val markUserMessagePersisted = {
+            if (generationOwnership.isCurrent(runId)) {
+                retryContext.value = retryContext.value?.copy(userMessagePersisted = true)
+            }
+        }
         val job = generationScope.launch(start = CoroutineStart.LAZY) {
             var completed = false
             var actualAccountId = context.accountId
@@ -1304,7 +1315,7 @@ internal class GenerationViewModel(
                 val memoryContext = if (memoryEnabled) {
                     localData.activeMemories().joinToString("\n") { "- ${it.title}: ${it.content}" }
                 } else ""
-                val stream = if (retry) {
+                val stream = if (retry && context.userMessagePersisted) {
                     chatRepository.retryLastMessage(
                         conversationId = context.conversationId,
                         accountId = context.accountId,
@@ -1331,7 +1342,8 @@ internal class GenerationViewModel(
                         settings = context.settings,
                         attachmentsJson = context.attachmentsJson,
                         featureFlags = context.featureFlags,
-                        memoryContext = memoryContext
+                        memoryContext = memoryContext,
+                        onUserMessagePersisted = markUserMessagePersisted
                     )
                 }
                 stream.collect { event ->
@@ -1347,7 +1359,12 @@ internal class GenerationViewModel(
                 completed = true
                 if (generationOwnership.isCurrent(runId) && memoryEnabled && memorySuggestionsEnabled && streamingText.value.isNotBlank()) {
                     val completedReply = streamingText.value
-                    generationScope.launch {
+                    val suggestionModelId = resolveMemorySuggestionModelId(
+                        memorySuggestionModelOverrideId ?: memorySuggestionModelId.value,
+                        context.modelId
+                    )
+                    memorySuggestionJob?.cancel()
+                    memorySuggestionJob = generationScope.launch {
                         var suggestionKey: ByteArray? = null
                         try {
                             val exchange = localData.observeMessages(context.conversationId).first()
@@ -1359,12 +1376,12 @@ internal class GenerationViewModel(
                                         pool = apiPool,
                                         accounts = accounts,
                                         preferredAccountId = actualAccountId,
-                                        modelId = context.modelId,
+                                        modelId = suggestionModelId,
                                         accountRepository = accountRepository,
                                         usageTracker = usageTracker
                                     ) { apiKey, onRequestAccepted, onTokenUsage ->
                                         memorySuggestionGenerator.suggest(
-                                            modelId = context.modelId,
+                                            modelId = suggestionModelId,
                                             apiKey = apiKey,
                                             userMessage = latestUser,
                                             assistantReply = completedReply,
@@ -1376,12 +1393,12 @@ internal class GenerationViewModel(
                                     suggestionKey = accountRepository.readApiKey(actualAccountId)
                                     try {
                                         memorySuggestionGenerator.suggest(
-                                            modelId = context.modelId,
+                                            modelId = suggestionModelId,
                                             apiKey = suggestionKey!!,
                                             userMessage = latestUser,
                                             assistantReply = completedReply,
-                                            onRequestAccepted = { usageTracker.recordRequest(actualAccountId, context.modelId) },
-                                            onTokenUsage = { tokens -> usageTracker.recordTokenUsage(actualAccountId, context.modelId, tokens) }
+                                            onRequestAccepted = { usageTracker.recordRequest(actualAccountId, suggestionModelId) },
+                                            onTokenUsage = { tokens -> usageTracker.recordTokenUsage(actualAccountId, suggestionModelId, tokens) }
                                         )
                                     } finally {
                                         suggestionKey?.fill(0)
@@ -1455,6 +1472,7 @@ internal class GenerationViewModel(
         if (isSavingPartial.value || partialSaved.value) return
         val context = retryContext.value ?: return
         val content = streamingText.value
+        val grounding = streamingGrounding.value
         if (content.isBlank()) return
         val expectedRunId = generationOwnership.current()
         isSavingPartial.value = true
@@ -1463,7 +1481,8 @@ internal class GenerationViewModel(
                 chatRepository.savePartialResponse(
                     conversationId = context.conversationId,
                     modelId = context.modelId,
-                    content = content
+                    content = content,
+                    grounding = grounding
                 )
                 if (generationOwnership.isCurrent(expectedRunId)) {
                     val savedState = PartialResponseUiState(
@@ -1471,7 +1490,9 @@ internal class GenerationViewModel(
                         isSaved = partialSaved.value
                     ).afterSave(success = true, savedContent = content)
                     streamingText.value = savedState.text
+                    streamingGrounding.value = null
                     partialSaved.value = savedState.isSaved
+                    errorText.value = "Partial response saved. You can still retry the last message."
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

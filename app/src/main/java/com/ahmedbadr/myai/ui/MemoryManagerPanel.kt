@@ -49,6 +49,8 @@ import com.ahmedbadr.myai.ZunoDialogPrimaryButton
 import com.ahmedbadr.myai.ZunoSectionHeader
 import com.ahmedbadr.myai.ZunoSettingsCard
 import com.ahmedbadr.myai.data.local.entity.MemoryEntity
+import com.ahmedbadr.myai.gemini.ModelCapabilityRegistry
+import com.ahmedbadr.myai.ui.components.ZunoGroupedModelSettingDropdown
 import com.ahmedbadr.myai.ui.components.ZunoPrimaryButton
 import com.ahmedbadr.myai.ui.components.ZunoSecondaryButton
 import com.ahmedbadr.myai.ui.theme.ZunoDesignTokens
@@ -75,7 +77,9 @@ fun MemoryManagerPanel(
     onAccept: (String) -> Unit,
     onReject: (String) -> Unit,
     onClearAll: () -> Unit,
-    memoryStatus: String? = null
+    memoryStatus: String? = null,
+    suggestionModelId: String = "",
+    onSuggestionModelIdChange: (String) -> Unit = {}
 ) {
     var editing by remember { mutableStateOf<MemoryEntity?>(null) }
     var adding by remember { mutableStateOf(false) }
@@ -130,6 +134,20 @@ fun MemoryManagerPanel(
                 enabled = memoryEnabled,
                 onCheckedChange = onSuggestionsEnabledChange,
                 colors = zunoSwitchColors()
+            )
+        }
+        if (memoryEnabled && suggestionsEnabled) {
+            ZunoGroupedModelSettingDropdown(
+                label = "Memory Suggestion Model",
+                selectedModelId = suggestionModelId,
+                models = ModelCapabilityRegistry.chatModels.map { it.id to it.displayName },
+                topOption = "" to "Match active chat model",
+                onSelectModel = onSuggestionModelIdChange
+            )
+            Text(
+                "Choose a dedicated fast model to save quota on heavyweight chat models.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 

@@ -152,6 +152,20 @@ class LocalDataRepository(
         return conversation
     }
 
+    suspend fun deleteTrailingPartialModelMessages(conversationId: String) {
+        database.withTransaction {
+            val messages = database.messageDao().getForConversation(conversationId)
+            val lastUserIndex = messages.indexOfLast { it.role == "user" }
+            if (lastUserIndex < 0) return@withTransaction
+            val partialIds = messages.drop(lastUserIndex + 1)
+                .filter { it.role == "model" && it.status == "partial" }
+                .map { it.id }
+            if (partialIds.isNotEmpty()) {
+                database.messageDao().deleteByIds(partialIds)
+            }
+        }
+    }
+
     suspend fun appendMessage(
         conversationId: String,
         role: String,

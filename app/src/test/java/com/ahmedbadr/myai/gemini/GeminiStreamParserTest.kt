@@ -63,8 +63,55 @@ class GeminiStreamParserTest {
             """{"promptFeedback":{"blockReason":"SAFETY"}}"""
         )
 
-        assertEquals("SAFETY", chunk.errorMessage)
+        assertEquals("SAFETY", chunk.blockReason)
+        assertNull(chunk.errorMessage)
         assertEquals("", chunk.text)
+        assertFalse(chunk.finished)
+    }
+
+    @Test
+    fun preservesUsageWhenPromptFeedbackBlocksResponse() {
+        val chunk = GeminiStreamParser.parse(
+            """{"promptFeedback":{"blockReason":"SAFETY"},"usageMetadata":{"promptTokenCount":80,"candidatesTokenCount":0,"thoughtsTokenCount":0,"totalTokenCount":80}}"""
+        )
+
+        assertEquals("SAFETY", chunk.blockReason)
+        assertNull(chunk.errorMessage)
+        assertFalse(chunk.finished)
+        assertEquals(80, chunk.usage?.promptTokenCount)
+        assertEquals(80, chunk.usage?.totalTokenCount)
+    }
+
+    @Test
+    fun ignoresUnspecifiedPromptBlockReason() {
+        val chunk = GeminiStreamParser.parse(
+            """{"promptFeedback":{"blockReason":"BLOCK_REASON_UNSPECIFIED"}}"""
+        )
+
+        assertNull(chunk.blockReason)
+        assertNull(chunk.errorMessage)
+        assertFalse(chunk.finished)
+    }
+
+    @Test
+    fun exposesEmbeddedHttpErrorPayloadAndStatus() {
+        val payload = """{"error":{"code":429,"message":"Quota exceeded","status":"RESOURCE_EXHAUSTED","details":[{"retryDelay":"30s"}]}}"""
+        val chunk = GeminiStreamParser.parse(payload)
+
+        assertEquals("Quota exceeded", chunk.errorMessage)
+        assertEquals(429, chunk.errorStatusCode)
+        assertEquals(payload, chunk.rawErrorPayload)
+        assertFalse(chunk.finished)
+    }
+
+    @Test
+    fun embeddedErrorWithoutHttpStatusHasNullStatusCode() {
+        val chunk = GeminiStreamParser.parse(
+            """{"error":{"code":3,"message":"Invalid request"}}"""
+        )
+
+        assertEquals("Invalid request", chunk.errorMessage)
+        assertNull(chunk.errorStatusCode)
     }
 
     @Test
