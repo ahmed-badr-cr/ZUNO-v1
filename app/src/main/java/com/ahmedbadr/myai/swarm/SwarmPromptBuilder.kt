@@ -8,7 +8,8 @@ internal fun ModelCapability.toSwarmModelDescriptor(): SwarmModelDescriptor = Sw
     maxOutputTokens = maxOutputTokens, thinkingLevels = thinkingLevels,
     thinkingBudgetMin = thinkingBudgetMin, thinkingBudgetMax = thinkingBudgetMax,
     supportsGoogleSearch = supportsGoogleSearchGrounding, supportsUrlContext = supportsUrlContext,
-    supportsSafetySettings = supportsSafetySettings, supportsSystemInstruction = supportsSystemInstruction
+    supportsSafetySettings = supportsSafetySettings, supportsSystemInstruction = supportsSystemInstruction,
+    supportsSampling = supportsSampling
 )
 
 private fun cleanNeutralJudgeInstruction(): String = """

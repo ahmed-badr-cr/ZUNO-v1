@@ -176,4 +176,52 @@ internal class CustomSquadStoreTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun createCloneDraftDoesNotPersistUntilUpsertAndPreservesDistinctMemberIds() {
+        val store = CustomSquadStore(MemoryStore())
+        val builtIn = builtInCustomSquads().first()
+
+        val draft = store.createCloneDraft(builtIn)
+        assertTrue(store.loadUserSquads().isEmpty())
+        assertFalse(draft.isBuiltIn)
+        assertNotEquals(builtIn.id, draft.id)
+        assertTrue(draft.name.contains("(Copy)"))
+        assertTrue(
+            (draft.members.map { it.id }.toSet() intersect builtIn.members.map { it.id }.toSet()).isEmpty()
+        )
+
+        val saved = store.upsertUserSquad(draft)
+        assertEquals(1, store.loadUserSquads().size)
+        assertEquals(saved.id, store.loadUserSquads().first().id)
+    }
+
+    @Test
+    fun upsertUserSquadEnforcesMaxUserSquadCapWhileAllowingUpdatesAtLimit() {
+        val store = CustomSquadStore(MemoryStore())
+        var firstSaved: CustomSquad? = null
+        repeat(MAX_USER_CUSTOM_SQUADS) { index ->
+            val saved = store.upsertUserSquad(squad(id = "cap-squad-$index", name = "Squad $index"))
+            if (index == 0) firstSaved = saved
+        }
+        assertEquals(MAX_USER_CUSTOM_SQUADS, store.loadUserSquads().size)
+
+        var overflowThrew = false
+        try {
+            store.upsertUserSquad(squad(id = "squad-overflow", name = "Overflow"))
+        } catch (_: CustomSquadLimitReachedException) {
+            overflowThrew = true
+        }
+        assertTrue(overflowThrew)
+        assertEquals(MAX_USER_CUSTOM_SQUADS, store.loadUserSquads().size)
+
+        val updated = store.upsertUserSquad(requireNotNull(firstSaved).copy(name = "Updated At Limit"))
+        assertEquals("Updated At Limit", updated.name)
+        assertEquals(MAX_USER_CUSTOM_SQUADS, store.loadUserSquads().size)
+        assertEquals(
+            "Updated At Limit",
+            store.loadUserSquads().first { it.id == updated.id }.name
+        )
+    }
+
 }

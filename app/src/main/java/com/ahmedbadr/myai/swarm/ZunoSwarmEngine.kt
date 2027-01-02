@@ -336,12 +336,15 @@ internal class ZunoSwarmEngine(
                 maxOutputTokens = model.maxOutputTokens
             )
         val isJudge = role == SwarmAgentRole.JUDGE
+        val supportsSampling = capability?.supportsSampling ?: model.supportsSampling
+        val configTempOverride = if (isJudge) config.judgeTemperatureOverride else config.workerTemperatureOverride
         val resolvedThinking = resolveSwarmThinking(
             model,
             if (isJudge) config.judgeThinkingTier else config.workerThinkingTier,
             config.preset,
             isJudge = isJudge,
-            role = role
+            role = role,
+            thinkingBudgetOverride = if (isJudge) config.judgeThinkingBudgetOverride else config.workerThinkingBudgetOverride
         )
         val outputLengthTier = if (isJudge) config.judgeOutputLengthTier else config.workerOutputLengthTier
         val outputBudget = resolveSwarmOutputBudget(
@@ -355,7 +358,9 @@ internal class ZunoSwarmEngine(
             thinkingLevel = resolvedThinking.thinkingLevel ?: base.thinkingLevel,
             thinkingBudget = outputBudget.thinkingBudget,
             maxOutputTokens = outputBudget.maxOutputTokens,
-            temperature = if (capability?.supportsSampling == true) temperatureOverride ?: workerTemperatureForRole(role) else base.temperature,
+            temperature = if (supportsSampling) {
+                (temperatureOverride ?: configTempOverride ?: workerTemperatureForRole(role)).coerceIn(0.0, 2.0)
+            } else base.temperature,
             includeThoughts = false,
             systemInstruction = if (isJudge && model.supportsSystemInstruction) {
                 resolveJudgeSystemInstruction(config, chatSystemInstruction)

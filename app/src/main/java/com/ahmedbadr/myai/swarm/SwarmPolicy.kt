@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 internal const val DEFAULT_MOBILE_MAX_CONCURRENCY = 6
+internal const val MAX_MANUAL_CONCURRENCY_CAP = 8
 internal const val DEFAULT_STAGGER_DELAY_MILLIS = 150L
 internal const val DEFAULT_BLACK_BOX_MAX_CHARS = 220_000
 internal const val TURBO_HEDGE_MIN_THRESHOLD_MILLIS = 3_500L
@@ -53,7 +54,7 @@ internal fun computeAdaptiveConcurrency(
     if (taskCount <= 0) return 0
     val mobileCap = maxMobileCap.coerceAtLeast(1)
     val effectiveKeys = readyKeyCount.coerceAtLeast(1)
-    val effectiveCap = (manualCap ?: mobileCap).coerceIn(1, mobileCap)
+    val effectiveCap = (manualCap ?: mobileCap).coerceIn(1, if (manualCap == null) mobileCap else MAX_MANUAL_CONCURRENCY_CAP)
     return minOf(effectiveKeys, taskCount, effectiveCap).coerceAtLeast(1)
 }
 
@@ -229,7 +230,8 @@ internal fun resolveSwarmThinking(
     requestedTier: SwarmThinkingTier,
     preset: SwarmPreset,
     isJudge: Boolean,
-    role: SwarmAgentRole? = null
+    role: SwarmAgentRole? = null,
+    thinkingBudgetOverride: Int? = null
 ): ResolvedSwarmThinking {
     val tier = if (requestedTier != SwarmThinkingTier.AUTO) requestedTier else if (
         role == SwarmAgentRole.PLANNER || role == SwarmAgentRole.GAP_DETECTOR
@@ -240,6 +242,7 @@ internal fun resolveSwarmThinking(
     }
     if (model.thinkingLevels.isNotEmpty()) {
         val desired = when (tier) {
+            SwarmThinkingTier.MINIMAL -> "minimal"
             SwarmThinkingTier.AUTO, SwarmThinkingTier.LOW -> "low"
             SwarmThinkingTier.MEDIUM -> "medium"
             SwarmThinkingTier.HIGH -> "high"
@@ -249,23 +252,25 @@ internal fun resolveSwarmThinking(
             "xhigh" -> listOf("xhigh", "high", "medium", "low", "minimal")
             "high" -> listOf("high", "medium", "low", "minimal")
             "medium" -> listOf("medium", "low", "minimal")
-            else -> listOf("low", "minimal")
+            "low" -> listOf("low", "minimal")
+            else -> listOf("minimal", "low", "medium", "high", "xhigh")
         }
         val chosen = fallbackOrder.firstNotNullOfOrNull { level ->
             model.thinkingLevels.firstOrNull { it.equals(level, ignoreCase = true) }
         } ?: model.thinkingLevels.first()
         return ResolvedSwarmThinking(thinkingLevel = chosen)
     }
-    val min = model.thinkingBudgetMin
     val max = model.thinkingBudgetMax
-    if (min != null && max != null) {
-        val requested = when (tier) {
-            SwarmThinkingTier.AUTO, SwarmThinkingTier.LOW -> 0
+    if (max != null) {
+        val min = (model.thinkingBudgetMin ?: 0).coerceAtMost(max)
+        val safeMax = max.coerceAtLeast(min)
+        val requested = thinkingBudgetOverride ?: when (tier) {
+            SwarmThinkingTier.AUTO, SwarmThinkingTier.MINIMAL, SwarmThinkingTier.LOW -> min
             SwarmThinkingTier.MEDIUM -> 2_048
             SwarmThinkingTier.HIGH -> 6_144
             SwarmThinkingTier.XHIGH -> 12_288
         }
-        return ResolvedSwarmThinking(thinkingBudget = requested.coerceIn(min.coerceAtMost(max), max.coerceAtLeast(min)))
+        return ResolvedSwarmThinking(thinkingBudget = requested.coerceIn(min, safeMax))
     }
     return ResolvedSwarmThinking()
 }
@@ -612,4 +617,100 @@ internal fun capSwarmRunTraceForStorage(trace: SwarmRunTrace, maxTotalChars: Int
         }
     }
     return trace.copy(lanes = lanes)
+}
+
+internal data class SwarmSettingsVisibility(
+    val showWorkerThinkingLevels: Boolean,
+    val showWorkerThinkingBudget: Boolean,
+    val showWorkerSampling: Boolean,
+    val showJudgeThinkingLevels: Boolean,
+    val showJudgeThinkingBudget: Boolean,
+    val showJudgeSampling: Boolean,
+    val showJudgeOutputStyle: Boolean,
+    val showSafetySettings: Boolean,
+    val workerSupportsSafety: Boolean,
+    val judgeSupportsSafety: Boolean,
+    val safetyScopeHint: String? = null
+)
+
+internal fun resolveSwarmSettingsVisibility(
+    worker: SwarmModelDescriptor?,
+    judge: SwarmModelDescriptor?
+): SwarmSettingsVisibility {
+    val workerThinkingLevels = worker?.supportsThinkingLevels == true
+    val workerThinkingBudget = worker != null && !worker.supportsThinkingLevels && worker.supportsThinkingBudget
+    val judgeThinkingLevels = judge?.supportsThinkingLevels == true
+    val judgeThinkingBudget = judge != null && !judge.supportsThinkingLevels && judge.supportsThinkingBudget
+    val workerSafety = worker?.supportsSafetySettings == true
+    val judgeSafety = judge?.supportsSafetySettings == true
+    val safetyHint = when {
+        workerSafety && !judgeSafety ->
+            "Applies to Worker model only (selected Judge model does not support Safety Settings)."
+        !workerSafety && judgeSafety ->
+            "Applies to Judge model only (selected Worker model does not support Safety Settings)."
+        else -> null
+    }
+    return SwarmSettingsVisibility(
+        showWorkerThinkingLevels = workerThinkingLevels,
+        showWorkerThinkingBudget = workerThinkingBudget,
+        showWorkerSampling = worker?.supportsSampling == true,
+        showJudgeThinkingLevels = judgeThinkingLevels,
+        showJudgeThinkingBudget = judgeThinkingBudget,
+        showJudgeSampling = judge?.supportsSampling == true,
+        showJudgeOutputStyle = judge?.supportsSystemInstruction ?: true,
+        showSafetySettings = workerSafety || judgeSafety,
+        workerSupportsSafety = workerSafety,
+        judgeSupportsSafety = judgeSafety,
+        safetyScopeHint = safetyHint
+    )
+}
+
+internal fun resolveVisibleThinkingTiers(model: SwarmModelDescriptor?): List<SwarmThinkingTier> {
+    if (model == null || !model.supportsThinkingLevels) return emptyList()
+    val levels = model.thinkingLevels.map { it.lowercase() }.toSet()
+    return buildList {
+        add(SwarmThinkingTier.AUTO)
+        if ("minimal" in levels) add(SwarmThinkingTier.MINIMAL)
+        if ("low" in levels) add(SwarmThinkingTier.LOW)
+        if ("medium" in levels) add(SwarmThinkingTier.MEDIUM)
+        if ("high" in levels) add(SwarmThinkingTier.HIGH)
+        if ("xhigh" in levels) add(SwarmThinkingTier.XHIGH)
+    }
+}
+
+internal fun normalizeThinkingTierForModel(
+    selected: SwarmThinkingTier,
+    model: SwarmModelDescriptor?
+): SwarmThinkingTier {
+    if (selected == SwarmThinkingTier.AUTO) return SwarmThinkingTier.AUTO
+    val visible = resolveVisibleThinkingTiers(model)
+    if (selected in visible) return selected
+    if (visible.isEmpty()) return SwarmThinkingTier.AUTO
+    val fallbackOrder = when (selected) {
+        SwarmThinkingTier.XHIGH -> listOf(SwarmThinkingTier.HIGH, SwarmThinkingTier.MEDIUM, SwarmThinkingTier.LOW, SwarmThinkingTier.MINIMAL, SwarmThinkingTier.AUTO)
+        SwarmThinkingTier.HIGH -> listOf(SwarmThinkingTier.MEDIUM, SwarmThinkingTier.LOW, SwarmThinkingTier.MINIMAL, SwarmThinkingTier.AUTO)
+        SwarmThinkingTier.MEDIUM -> listOf(SwarmThinkingTier.LOW, SwarmThinkingTier.MINIMAL, SwarmThinkingTier.AUTO)
+        SwarmThinkingTier.LOW -> listOf(SwarmThinkingTier.MINIMAL, SwarmThinkingTier.AUTO)
+        SwarmThinkingTier.MINIMAL -> listOf(SwarmThinkingTier.LOW, SwarmThinkingTier.AUTO)
+        SwarmThinkingTier.AUTO -> listOf(SwarmThinkingTier.AUTO)
+    }
+    return fallbackOrder.firstOrNull { it in visible } ?: SwarmThinkingTier.AUTO
+}
+
+internal fun resolveThinkingBudgetPresets(model: SwarmModelDescriptor?): List<Pair<String, Int?>> {
+    val rawMax = model?.thinkingBudgetMax ?: return emptyList()
+    val min = (model.thinkingBudgetMin ?: 0).coerceAtLeast(0)
+    val max = rawMax.coerceAtLeast(min)
+    val result = mutableListOf<Pair<String, Int?>>("Auto" to null)
+    val seen = mutableSetOf<Int>()
+    fun addOption(label: String, value: Int) {
+        if (value in min..max && seen.add(value)) result += label to value
+    }
+    if (min == 0) addOption("Off (0)", 0)
+    addOption("Light (1K)", 1_024)
+    addOption("Medium (4K)", 4_096)
+    addOption("High (8K)", 8_192)
+    val maxLabel = if (max >= 1_024 && max % 1_024 == 0) "Max (${max / 1_024}K)" else "Max ($max)"
+    addOption(maxLabel, max)
+    return result
 }
