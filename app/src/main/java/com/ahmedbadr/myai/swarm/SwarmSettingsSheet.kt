@@ -324,8 +324,8 @@ internal fun SwarmSettingsSheet(
                     } else if (visibility.showWorkerThinkingBudget) {
                         Text("Worker Thinking Budget", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                         SwarmPillStrip {
-                            resolveThinkingBudgetPresets(effectiveWorkerDescriptor).forEach { budget ->
-                                SwarmPill(budget.toString(), config.workerThinkingBudgetOverride == budget) {
+                            resolveThinkingBudgetPresets(effectiveWorkerDescriptor).forEach { (label, budget) ->
+                                SwarmPill(label, config.workerThinkingBudgetOverride == budget) {
                                     onUpdateConfig(config.copy(workerThinkingBudgetOverride = budget))
                                 }
                             }
@@ -378,8 +378,8 @@ internal fun SwarmSettingsSheet(
                     } else if (visibility.showJudgeThinkingBudget) {
                         Text("Judge Thinking Budget", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                         SwarmPillStrip {
-                            resolveThinkingBudgetPresets(judgeDescriptor).forEach { budget ->
-                                SwarmPill(budget.toString(), config.judgeThinkingBudgetOverride == budget) {
+                            resolveThinkingBudgetPresets(judgeDescriptor).forEach { (label, budget) ->
+                                SwarmPill(label, config.judgeThinkingBudgetOverride == budget) {
                                     onUpdateConfig(config.copy(judgeThinkingBudgetOverride = budget))
                                 }
                             }
