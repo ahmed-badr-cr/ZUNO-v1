@@ -2,6 +2,12 @@ package com.ahmedbadr.myai.swarm
 
 import com.ahmedbadr.myai.data.local.entity.ApiAccountEntity
 import com.ahmedbadr.myai.gemini.ModelUsageSnapshot
+import com.ahmedbadr.myai.gemini.ChatFeatureFlags
+import com.ahmedbadr.myai.gemini.GeminiGenerateDetailedResult
+import com.ahmedbadr.myai.gemini.GeminiStreamEvent
+import com.ahmedbadr.myai.gemini.GeminiTurn
+import com.ahmedbadr.myai.gemini.ModelCapabilityRegistry
+import com.ahmedbadr.myai.gemini.ModelGenerationSettings
 import com.ahmedbadr.myai.gemini.PoolKeyValueStore
 import com.ahmedbadr.myai.gemini.SmartApiPool
 import com.ahmedbadr.myai.formatSwarmTraceDetailsMarkdown
@@ -10,6 +16,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.CoroutineContext
 import java.io.File
 
 class SwarmTurboHedgeAndBackgroundTest {
@@ -320,6 +333,118 @@ class SwarmTurboHedgeAndBackgroundTest {
             SwarmBackgroundRunBridge.resetForTests()
         }
     }
+
+    @Test
+    fun preferencesStoreRoundTripsConfigurableChatReserveFractions() {
+        val preferences = SwarmPreferencesStore(TestSwarmStore())
+        listOf(
+            SwarmConfig(reserveMode = SwarmReserveMode.SOFT, reserveFraction = 0.0),
+            SwarmConfig(reserveMode = SwarmReserveMode.STRICT, reserveFraction = 0.10),
+            SwarmConfig(reserveMode = SwarmReserveMode.STRICT, reserveFraction = 0.25)
+        ).forEach { config ->
+            preferences.saveConfig(config)
+            val restored = preferences.loadConfig()
+            assertEquals(config.reserveMode, restored.reserveMode)
+            assertEquals(config.reserveFraction, restored.reserveFraction, 0.0001)
+        }
+    }
+
+    @Test
+    fun engineFailsFastWhenJudgeHasZeroReadyKeysWithoutCallingWorkersAndRunsOnIoDispatcher() = runBlocking {
+        val pool = SmartApiPool(TestPoolStore(), clock = { 1_700_000_000_000L })
+        val accounts = testAccounts(2)
+        val config = SwarmConfig(recipe = SwarmRecipe.WAR_ROOM, preset = SwarmPreset.BALANCED)
+        val availableModels = ModelCapabilityRegistry.chatModels
+            .filter { it.id == "gemini-3.5-flash-lite" || it.id == "gemini-3.8-flash" }
+            .map { capability ->
+                SwarmModelDescriptor(
+                    id = capability.id,
+                    displayName = capability.displayName,
+                    tokensPerMinute = capability.tokensPerMinute ?: 0,
+                    requestsPerDay = capability.requestsPerDay ?: 0,
+                    requestsPerMinute = capability.requestsPerMinute ?: 0,
+                    maxOutputTokens = capability.maxOutputTokens,
+                    thinkingLevels = capability.thinkingLevels,
+                    thinkingBudgetMin = capability.thinkingBudgetMin,
+                    thinkingBudgetMax = capability.thinkingBudgetMax,
+                    supportsGoogleSearch = capability.supportsGoogleSearchGrounding,
+                    supportsUrlContext = capability.supportsUrlContext,
+                    supportsSafetySettings = capability.supportsSafetySettings,
+                    supportsSystemInstruction = capability.supportsSystemInstruction
+                )
+            }
+        val resolved = resolveSwarmModels(config, availableModels, "fallback")
+        assertTrue(resolved.judgeModelId != resolved.nonSearchWorkerModelId)
+        accounts.forEach { account ->
+            pool.recordFailure(account.id, resolved.judgeModelId, httpStatus = 429)
+        }
+
+        val generateCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val streamCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val gateway = object : SwarmRuntimeGateway {
+            override suspend fun readApiKey(accountId: String): ByteArray = byteArrayOf(1)
+            override fun usageSnapshots(
+                accountIds: List<String>, modelId: String
+            ): Map<String, ModelUsageSnapshot> = emptyMap()
+            override fun recordRequest(accountId: String, modelId: String) = Unit
+            override fun recordTokenUsage(accountId: String, modelId: String, totalTokens: Int) = Unit
+            override suspend fun generateDetailed(
+                modelId: String,
+                apiKey: ByteArray,
+                turns: List<GeminiTurn>,
+                settings: ModelGenerationSettings,
+                onRequestAccepted: (() -> Unit)?,
+                onTokenUsage: ((Int) -> Unit)?,
+                featureFlags: ChatFeatureFlags,
+                responseMimeType: String?
+            ): GeminiGenerateDetailedResult {
+                generateCalls.incrementAndGet()
+                error("generateDetailed must not be called during blocked preflight")
+            }
+            override fun stream(
+                modelId: String,
+                apiKey: ByteArray,
+                turns: List<GeminiTurn>,
+                settings: ModelGenerationSettings,
+                onRequestAccepted: (() -> Unit)?,
+                featureFlags: ChatFeatureFlags
+            ): Flow<GeminiStreamEvent> {
+                streamCalls.incrementAndGet()
+                return emptyFlow()
+            }
+        }
+        val dispatchedOnIo = AtomicBoolean(false)
+        val ioDispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                dispatchedOnIo.set(true)
+                Dispatchers.Default.dispatch(context, block)
+            }
+        }
+        val engine = ZunoSwarmEngine(pool, gateway, ioDispatcher = ioDispatcher)
+        val request = SwarmRunRequest(
+            runId = "judge-preflight-run",
+            conversationId = "judge-preflight-conversation",
+            query = "Verify Judge preflight readiness",
+            config = config,
+            accounts = accounts,
+            preferredAccountId = null,
+            activeChatModelId = resolved.nonSearchWorkerModelId,
+            availableModels = availableModels
+        )
+
+        val failure = try {
+            engine.execute(request)
+            null
+        } catch (error: IllegalStateException) {
+            error
+        }
+        assertNotNull(failure)
+        assertTrue(requireNotNull(failure).message.orEmpty().contains("No ready API keys for Judge"))
+        assertEquals(0, generateCalls.get())
+        assertEquals(0, streamCalls.get())
+        assertTrue(dispatchedOnIo.get())
+    }
+
 }
 
 private class TestSwarmStore : SwarmKeyValueStore {
