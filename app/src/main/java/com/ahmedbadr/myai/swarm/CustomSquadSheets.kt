@@ -8,6 +8,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -41,6 +43,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -50,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
@@ -111,8 +116,10 @@ internal fun CustomSquadsSheet(
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     val userSquads = remember(squads) { squads.filter { !it.isBuiltIn } }
     val templates = remember(squads) { squads.filter { it.isBuiltIn } }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
+        sheetState = sheetState,
         onDismissRequest = onDismiss,
         shape = ZunoBottomSheetDefaults.Shape,
         containerColor = ZunoBottomSheetDefaults.containerColor(),
@@ -213,6 +220,7 @@ private fun SquadSectionTitle(title: String, count: Int) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CustomSquadCard(
     squad: CustomSquad,
@@ -301,10 +309,10 @@ private fun CustomSquadCard(
                         )
                     }
                 } else {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (active) {
                             Surface(
@@ -412,8 +420,14 @@ internal fun CustomSquadEditorSheet(
         }
     }
     val validationHint = resolveSquadEditorValidationHint(name, members)
+    val latestIsSaving by rememberUpdatedState(isSaving)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target -> !latestIsSaving || target != SheetValue.Hidden }
+    )
 
     ModalBottomSheet(
+        sheetState = sheetState,
         onDismissRequest = requestDismiss,
         shape = ZunoBottomSheetDefaults.Shape,
         containerColor = ZunoBottomSheetDefaults.containerColor(),
