@@ -1853,7 +1853,7 @@ fun MyAiApp(
             if (showSettings) {
                 requestCloseSettings()
             }
-            showAgentSettingsSheet = false
+            swarmUi.showAgentSettingsSheet = false
             if (targetConvId != selectedConversationId) {
                 inChatSearchOpen = false
                 inChatSearchQuery = ""
@@ -1917,14 +1917,14 @@ fun MyAiApp(
                 .getOrElse { builtInCustomSquads() }
             Triple(preferences.first, preferences.second, loadedSquads)
         }
-        if (swarmConfigPersistFlow.value == null) {
-            swarmConfig = loaded.first
+        if (swarmUi.swarmConfigPersistFlow.value == null) {
+            swarmUi.swarmConfig = loaded.first
         }
-        customAgentSafetySettings = loaded.second
-        customSquads = loaded.third
+        swarmUi.customAgentSafetySettings = loaded.second
+        swarmUi.customSquads = loaded.third
     }
-    LaunchedEffect(swarmConfigPersistFlow) {
-        swarmConfigPersistFlow.collectLatest { pending ->
+    LaunchedEffect(swarmUi.swarmConfigPersistFlow) {
+        swarmUi.swarmConfigPersistFlow.collectLatest { pending ->
             if (pending != null) {
                 delay(180L)
                 withContext(NonCancellable + Dispatchers.IO) {
@@ -1943,12 +1943,12 @@ fun MyAiApp(
                     .associateBy { it.messageId!! }
             }
         } ?: emptyMap<String, SwarmRunTrace>()
-        conversationSwarmTraces = traces
+        swarmUi.conversationSwarmTraces = traces
     }
     LaunchedEffect(generationOwner.lastPersistedSwarmTrace.value, selectedConversationId) {
         val trace = generationOwner.lastPersistedSwarmTrace.value
         if (trace != null && trace.conversationId == selectedConversationId && trace.messageId != null) {
-            conversationSwarmTraces = conversationSwarmTraces + (trace.messageId to trace)
+            swarmUi.conversationSwarmTraces = swarmUi.conversationSwarmTraces + (trace.messageId to trace)
         }
     }
     LaunchedEffect(generationOwner.planCancelDraftRestore.value, selectedConversationId) {
@@ -1964,15 +1964,15 @@ fun MyAiApp(
             generationOwner.consumeReturnToChatAfterSwarm()
         }
     }
-    LaunchedEffect(accounts, selectedAccountId, smartApiPoolEnabled, swarmConfig, selectedModelId, isSwarmRunning, poolHealthUi.poolHealthRefreshTrigger, showSettings) {
+    LaunchedEffect(accounts, selectedAccountId, smartApiPoolEnabled, swarmUi.swarmConfig, selectedModelId, isSwarmRunning, poolHealthUi.poolHealthRefreshTrigger, showSettings) {
         val computedReadiness = if (accounts.isEmpty()) null else {
             withContext(Dispatchers.IO) {
-                val resolved = resolveSwarmModels(swarmConfig, availableSwarmModels, selectedModelId)
-                val workerModelId = if (swarmConfig.recipe == SwarmRecipe.DEEP_RESEARCH) resolved.searchWorkerModelId
+                val resolved = resolveSwarmModels(swarmUi.swarmConfig, swarmUi.availableSwarmModels, selectedModelId)
+                val workerModelId = if (swarmUi.swarmConfig.recipe == SwarmRecipe.DEEP_RESEARCH) resolved.searchWorkerModelId
                     else resolved.nonSearchWorkerModelId
                 val judgeModelId = resolved.judgeModelId
-                val judgeDisplayName = availableSwarmModels.firstOrNull { it.id == judgeModelId }?.displayName ?: judgeModelId
-                val reservePolicy = when (swarmConfig.reserveMode) {
+                val judgeDisplayName = swarmUi.availableSwarmModels.firstOrNull { it.id == judgeModelId }?.displayName ?: judgeModelId
+                val reservePolicy = when (swarmUi.swarmConfig.reserveMode) {
                     SwarmReserveMode.SOFT -> PoolReservePolicy.SOFT
                     SwarmReserveMode.STRICT -> PoolReservePolicy.STRICT
                 }
@@ -1980,7 +1980,7 @@ fun MyAiApp(
                 val workerReadiness = smartApiPool.countSwarmReadiness(
                     accounts = accounts, modelId = workerModelId, preferredAccountId = selectedAccountId,
                     usageByAccountId = workerUsageMap, reservePolicy = reservePolicy,
-                    reserveFraction = swarmConfig.reserveFraction
+                    reserveFraction = swarmUi.swarmConfig.reserveFraction
                 )
                 val judgeReadiness = if (judgeModelId == workerModelId) {
                     workerReadiness
@@ -1989,7 +1989,7 @@ fun MyAiApp(
                     smartApiPool.countSwarmReadiness(
                         accounts = accounts, modelId = judgeModelId, preferredAccountId = selectedAccountId,
                         usageByAccountId = judgeUsageMap, reservePolicy = reservePolicy,
-                        reserveFraction = swarmConfig.reserveFraction
+                        reserveFraction = swarmUi.swarmConfig.reserveFraction
                     )
                 }
                 val exhaustedWarning = if (
@@ -2006,8 +2006,8 @@ fun MyAiApp(
                 )
             }
         }
-        swarmReadiness = computedReadiness
-        swarmReadyKeysCount = computedReadiness?.workerReadyKeysCount ?: 0
+        swarmUi.swarmReadiness = computedReadiness
+        swarmUi.swarmReadyKeysCount = computedReadiness?.workerReadyKeysCount ?: 0
     }
 
     LaunchedEffect(selectedModelId) {
