@@ -755,7 +755,7 @@ fun MyAiApp(
 
     LaunchedEffect(selectedConversationId) {
         stopTtsPlayback()
-        escalateTargetMessageId = null
+        swarmUi.escalateTargetMessageId = null
     }
     DisposableEffect(ttsPlayer) { onDispose { ttsPlayer.release() } }
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -777,24 +777,23 @@ fun MyAiApp(
     }
     val scope = rememberCoroutineScope()
     val updateSwarmConfig: (SwarmConfig) -> Unit = { updated ->
-        swarmConfig = updated
-        swarmConfigPersistFlow.value = updated
+        swarmUi.swarmConfig = updated
+        swarmUi.swarmConfigPersistFlow.value = updated
     }
-    var swarmNotificationWarning by remember { mutableStateOf<String?>(null) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            swarmNotificationWarning = null
-            updateSwarmConfig(swarmConfig.copy(backgroundRunServiceEnabled = true))
+            swarmUi.swarmNotificationWarning = null
+            updateSwarmConfig(swarmUi.swarmConfig.copy(backgroundRunServiceEnabled = true))
             generationOwner.errorText.value = null
             generationOwner.errorRecoveryAction.value = ErrorRecoveryAction.NONE
             generationOwner.errorIsWarning.value = false
         } else {
             val msg = "Notification permission is required to show live progress and the Stop button for Background Swarm Runs."
-            swarmNotificationWarning = msg
+            swarmUi.swarmNotificationWarning = msg
             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-            updateSwarmConfig(swarmConfig.copy(backgroundRunServiceEnabled = false))
+            updateSwarmConfig(swarmUi.swarmConfig.copy(backgroundRunServiceEnabled = false))
             generationOwner.errorText.value = msg
             generationOwner.errorRecoveryAction.value = ErrorRecoveryAction.NONE
             generationOwner.errorIsWarning.value = true
@@ -803,11 +802,11 @@ fun MyAiApp(
     val agentDocumentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
-            isExtractingAgentDocument = true
-            agentDocumentError = null
+            swarmUi.isExtractingAgentDocument = true
+            swarmUi.agentDocumentError = null
             try {
                 val (currentDocs, firstError) = withContext(Dispatchers.IO) {
-                    val docs = agentAttachedDocuments.toMutableList()
+                    val docs = swarmUi.agentAttachedDocuments.toMutableList()
                     var currentTotalBytes = docs.sumOf { it.sizeBytes }
                     var currentTotalChars = docs.sumOf { it.totalChars }
                     var error: String? = null
@@ -842,10 +841,10 @@ fun MyAiApp(
                     }
                     docs to error
                 }
-                agentAttachedDocuments = currentDocs
-                agentDocumentError = firstError
+                swarmUi.agentAttachedDocuments = currentDocs
+                swarmUi.agentDocumentError = firstError
             } finally {
-                isExtractingAgentDocument = false
+                swarmUi.isExtractingAgentDocument = false
             }
         }
     }
@@ -938,10 +937,10 @@ fun MyAiApp(
         ActivityResultContracts.CreateDocument("text/markdown")
     ) { uri ->
         if (uri == null) {
-            pendingMarkdownSaveContent = null
+            swarmUi.pendingMarkdownSaveContent = null
         } else {
-            val content = pendingMarkdownSaveContent
-            pendingMarkdownSaveContent = null
+            val content = swarmUi.pendingMarkdownSaveContent
+            swarmUi.pendingMarkdownSaveContent = null
             if (content != null) scope.launch {
                 runCatching {
                     withContext(Dispatchers.IO) {
