@@ -185,6 +185,7 @@ import com.ahmedbadr.myai.swarm.resolveSwarmModels
 import com.ahmedbadr.myai.swarm.toSwarmModelDescriptor
 import com.ahmedbadr.myai.security.ApiKeyVault
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
@@ -817,8 +818,15 @@ fun MyAiApp(
                             error = error ?: "Up to $MAX_AGENT_DOCUMENTS documents can be attached for Agent Map-Reduce."
                             break
                         }
-                        val result = runCatching { AgentDocumentIntake.extractFromUri(context, uri) }
+                        if (docs.any { it.sourceUri == uri.toString() }) {
+                            error = error ?: "Skipped a document that is already attached."
+                            continue
+                        }
+                        val result = runCatching {
+                            AgentDocumentIntake.extractFromUri(context, uri) { ensureActive() }
+                        }
                         val extracted = result.getOrElse { err ->
+                            if (err is CancellationException) throw err
                             error = error ?: (err.message ?: "Unable to read one of the selected documents.")
                             continue
                         }
@@ -2350,6 +2358,8 @@ fun MyAiApp(
         draft = ""
         selectedImages = emptyList<StoredGeminiImage>()
         selectedDocuments = emptyList<StoredGeminiDocument>()
+        agentAttachedDocuments = emptyList()
+        agentDocumentError = null
         editingMessageId = null
         editingOriginalImageNames = emptySet()
         editingOriginalDocumentNames = emptySet()
@@ -3192,6 +3202,8 @@ fun MyAiApp(
                                 draft = ""
                                 selectedImages = emptyList<StoredGeminiImage>()
                                 selectedDocuments = emptyList<StoredGeminiDocument>()
+                                agentAttachedDocuments = emptyList()
+                                agentDocumentError = null
                                 editingMessageId = null
                                 editingOriginalImageNames = emptySet()
                                 editingOriginalDocumentNames = emptySet()
@@ -3242,6 +3254,8 @@ fun MyAiApp(
                                 draft = ""
                                 selectedImages = emptyList<StoredGeminiImage>()
                                 selectedDocuments = emptyList<StoredGeminiDocument>()
+                                agentAttachedDocuments = emptyList()
+                                agentDocumentError = null
                                 editingMessageId = null
                                 editingOriginalImageNames = emptySet()
                                 editingOriginalDocumentNames = emptySet()
@@ -3553,12 +3567,19 @@ fun MyAiApp(
                                 manualConcurrencyCap = swarmConfig.manualConcurrencyCap
                             )
                         }
-                        val preFlight = estimatePreFlightSwarm(
-                            recipe = effectiveAgentRecipe, readyKeyCount = swarmReadyKeysCount, preset = swarmConfig.preset,
-                            manualConcurrencyCap = swarmConfig.manualConcurrencyCap, maxCallsPerRun = swarmConfig.maxCallsPerRun,
-                            customSquad = if (effectiveAgentRecipe == SwarmRecipe.CUSTOM_SQUAD) activeCustomSquad else null,
-                            attachedDocuments = agentAttachedDocuments
-                        )
+                        val preFlight = remember(
+                            effectiveAgentRecipe, swarmReadyKeysCount, swarmConfig.preset,
+                            swarmConfig.manualConcurrencyCap, swarmConfig.maxCallsPerRun,
+                            activeCustomSquad, activeMapReducePlan
+                        ) {
+                            estimatePreFlightSwarm(
+                                recipe = effectiveAgentRecipe, readyKeyCount = swarmReadyKeysCount, preset = swarmConfig.preset,
+                                manualConcurrencyCap = swarmConfig.manualConcurrencyCap, maxCallsPerRun = swarmConfig.maxCallsPerRun,
+                                customSquad = if (effectiveAgentRecipe == SwarmRecipe.CUSTOM_SQUAD) activeCustomSquad else null,
+                                attachedDocuments = agentAttachedDocuments,
+                                precomputedMapReducePlan = activeMapReducePlan
+                            )
+                        }
                         ChatTopBar(
                             selectedModelId = selectedModelId,
                             modelMenuExpanded = modelMenuExpanded,
@@ -4999,6 +5020,8 @@ fun MyAiApp(
                             draft = ""
                             selectedImages = emptyList<StoredGeminiImage>()
                             selectedDocuments = emptyList<StoredGeminiDocument>()
+                            agentAttachedDocuments = emptyList()
+                            agentDocumentError = null
                             editingMessageId = null
                             editingOriginalImageNames = emptySet()
                             editingOriginalDocumentNames = emptySet()
