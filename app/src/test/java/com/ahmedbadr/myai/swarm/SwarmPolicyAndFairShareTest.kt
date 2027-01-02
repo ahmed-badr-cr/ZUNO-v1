@@ -1,5 +1,6 @@
 package com.ahmedbadr.myai.swarm
 
+import com.ahmedbadr.myai.gemini.ModelCapabilityRegistry
 import com.ahmedbadr.myai.gemini.PoolAccountCandidateMetrics
 import com.ahmedbadr.myai.gemini.PoolReservePolicy
 import com.ahmedbadr.myai.gemini.selectFairShareAccount
@@ -536,6 +537,104 @@ internal class SwarmPolicyAndFairShareTest {
         assertEquals(4, reservedCalls.get())
         assertFalse(tryReserveHedgeCallSlot(reservedCalls, 6, 2))
         assertEquals(4, reservedCalls.get())
+    }
+
+
+    @Test
+    fun resolveSwarmThinkingSupportsMinimalBudgetOverrideSamplingMappingAndManualCap8() {
+        val registeredModels = ModelCapabilityRegistry.chatModels
+        val mappedModels = registeredModels.map { it.toSwarmModelDescriptor() }
+        assertEquals(registeredModels.map { it.supportsSampling }, mappedModels.map { it.supportsSampling })
+        assertTrue(mappedModels.any { it.supportsSampling })
+        assertTrue(mappedModels.any { !it.supportsSampling })
+
+        val minimalModel = SwarmModelDescriptor(
+            id = "minimal-model", displayName = "Minimal model",
+            tokensPerMinute = 1, requestsPerDay = 1, requestsPerMinute = 1,
+            maxOutputTokens = 65_536,
+            thinkingLevels = listOf("minimal", "low", "medium", "high")
+        )
+        assertEquals(
+            "minimal",
+            resolveSwarmThinking(minimalModel, SwarmThinkingTier.MINIMAL, SwarmPreset.BALANCED, false).thinkingLevel
+        )
+
+        val noMinimalModel = SwarmModelDescriptor(
+            id = "no-minimal-model", displayName = "No minimal model",
+            tokensPerMinute = 1, requestsPerDay = 1, requestsPerMinute = 1,
+            maxOutputTokens = 65_536, thinkingLevels = listOf("low", "medium", "high")
+        )
+        assertEquals(
+            "low",
+            resolveSwarmThinking(noMinimalModel, SwarmThinkingTier.MINIMAL, SwarmPreset.BALANCED, false).thinkingLevel
+        )
+
+        val budgetModel = SwarmModelDescriptor(
+            id = "budget-override-model", displayName = "Budget override model",
+            tokensPerMinute = 1, requestsPerDay = 1, requestsPerMinute = 1,
+            maxOutputTokens = 65_536, thinkingLevels = emptyList(),
+            thinkingBudgetMin = 0, thinkingBudgetMax = 24_576
+        )
+        assertEquals(
+            4_096,
+            resolveSwarmThinking(
+                budgetModel, SwarmThinkingTier.AUTO, SwarmPreset.BALANCED, false,
+                thinkingBudgetOverride = 4_096
+            ).thinkingBudget
+        )
+        assertEquals(
+            24_576,
+            resolveSwarmThinking(
+                budgetModel, SwarmThinkingTier.AUTO, SwarmPreset.BALANCED, false,
+                thinkingBudgetOverride = 99_999
+            ).thinkingBudget
+        )
+
+        assertEquals(8, computeAdaptiveConcurrency(readyKeyCount = 8, taskCount = 8, manualCap = 8))
+        assertEquals(
+            DEFAULT_MOBILE_MAX_CONCURRENCY,
+            computeAdaptiveConcurrency(readyKeyCount = 10, taskCount = 10, manualCap = null)
+        )
+    }
+
+    @Test
+    fun preferencesStoreRoundTripsStage7OverridesConcurrency8AndJudgeInstructionCap() {
+        val backing = mutableMapOf<String, String>()
+        val keyValueStore = object : SwarmKeyValueStore {
+            override fun getString(key: String): String? = backing[key]
+            override fun putString(key: String, value: String) {
+                backing[key] = value
+            }
+        }
+        val preferences = SwarmPreferencesStore(keyValueStore)
+        val config = SwarmConfig(
+            workerThinkingTier = SwarmThinkingTier.MINIMAL,
+            workerThinkingBudgetOverride = 4_096,
+            judgeThinkingBudgetOverride = 8_192,
+            workerTemperatureOverride = 0.75,
+            judgeTemperatureOverride = 0.2,
+            manualConcurrencyCap = 8,
+            maxCallsPerRun = 30,
+            customJudgeInstruction = "a".repeat(SWARM_MAX_CUSTOM_JUDGE_INSTRUCTION_CHARS + 250)
+        )
+
+        preferences.saveConfig(config)
+        val restored = preferences.loadConfig()
+        assertEquals(8, restored.manualConcurrencyCap)
+        assertEquals(30, restored.maxCallsPerRun)
+        assertEquals(SwarmThinkingTier.MINIMAL, restored.workerThinkingTier)
+        assertEquals(4_096, restored.workerThinkingBudgetOverride)
+        assertEquals(8_192, restored.judgeThinkingBudgetOverride)
+        assertEquals(0.75, restored.workerTemperatureOverride!!, 0.0)
+        assertEquals(0.2, restored.judgeTemperatureOverride!!, 0.0)
+        assertEquals(SWARM_MAX_CUSTOM_JUDGE_INSTRUCTION_CHARS, restored.customJudgeInstruction.length)
+
+        backing["swarm_config"] = "{}"
+        val legacy = preferences.loadConfig()
+        assertNull(legacy.workerThinkingBudgetOverride)
+        assertNull(legacy.judgeThinkingBudgetOverride)
+        assertNull(legacy.workerTemperatureOverride)
+        assertNull(legacy.judgeTemperatureOverride)
     }
 
 }
