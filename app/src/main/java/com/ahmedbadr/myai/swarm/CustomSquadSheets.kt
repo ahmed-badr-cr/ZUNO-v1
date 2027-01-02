@@ -181,14 +181,16 @@ internal fun CustomSquadsSheet(
                         { onSelectSquad(squad) }, { onCloneSquad(squad) }, { onEditSquad(squad) },
                         { pendingDeleteId = squad.id },
                         { onDeleteSquad(squad); pendingDeleteId = null },
-                        { pendingDeleteId = null }
+                        { pendingDeleteId = null },
+                        isBusy = isBusy
                     )
                 }
                 SquadSectionTitle("Starter Templates", templates.size)
                 templates.forEach { squad ->
                     CustomSquadCard(
                         squad, selectedSquadId, isCustomSquadRecipeActive, false,
-                        { onSelectSquad(squad) }, { onCloneSquad(squad) }, {}, {}, {}, {}
+                        { onSelectSquad(squad) }, { onCloneSquad(squad) }, {}, {}, {}, {},
+                        isBusy = isBusy
                     )
                 }
             }
@@ -222,7 +224,8 @@ private fun CustomSquadCard(
     onEdit: () -> Unit,
     onRequestDelete: () -> Unit,
     onConfirmDelete: () -> Unit,
-    onCancelDelete: () -> Unit
+    onCancelDelete: () -> Unit,
+    isBusy: Boolean = false
 ) {
     val active = squad.id == selectedSquadId && isCustomSquadRecipeActive
     val borderColor by animateColorAsState(
