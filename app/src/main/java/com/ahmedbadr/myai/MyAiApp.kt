@@ -2767,12 +2767,8 @@ fun MyAiApp(
         val accountId = selectedAccountId ?: return
         val editingId = editingMessageId
         val sourceMessage = editingId?.let { id -> messages.firstOrNull { it.id == id } }
-        val modelId = if (editingId != null) {
-            ModelCapabilityRegistry.resolveChatModelId(sourceMessage?.modelId, selectedModelId)
-        } else selectedModelId
-        val settings = if (modelId == selectedModelId) currentModelSettings
-            ?: ModelCapabilityRegistry.defaultSettings(modelId)
-            else ModelCapabilityRegistry.defaultSettings(modelId)
+        val modelId = selectedModelId
+        val settings = currentModelSettings ?: ModelCapabilityRegistry.defaultSettings(modelId)
         val attachmentsJson = GeminiDocumentAttachmentStore.encodeCombinedMetadata(selectedImages, selectedDocuments)
         val imagesBeingSent = selectedImages.toList()
         val documentsBeingSent = selectedDocuments.toList()
@@ -2796,7 +2792,8 @@ fun MyAiApp(
                     message = message,
                     settings = settings,
                     attachmentsJson = attachmentsJson,
-                    featureFlags = effectiveFeatureFlags
+                    featureFlags = effectiveFeatureFlags,
+                    userMessagePersisted = editingId != null
                 )
                 if (!generationOwner.isCurrentRun(prepRunId)) return@launchPreparation
                 if (editingId != null) {
@@ -3135,8 +3132,7 @@ fun MyAiApp(
         val accountId = selectedAccountId ?: return
         if (isSending || isPreparingSend || isForking || selectedConversationId != userMessage.conversationId) return
         val modelId = selectedModelId
-        val settings = userMessage.generationSettingsJson?.let { ModelSettingsCodec.decode(modelId, it) }
-            ?: currentModelSettings ?: ModelCapabilityRegistry.defaultSettings(modelId)
+        val settings = currentModelSettings ?: ModelCapabilityRegistry.defaultSettings(modelId)
         generationOwner.launchPreparation { prepRunId ->
             try {
                 val removed = localData.deleteMessagesAfter(userMessage.id)
@@ -3173,7 +3169,8 @@ fun MyAiApp(
                     message = userMessage.content,
                     settings = settings,
                     attachmentsJson = userMessage.attachmentsJson,
-                    featureFlags = effectiveFeatureFlags
+                    featureFlags = effectiveFeatureFlags,
+                    userMessagePersisted = true
                 )
                 retryContext = retry
                 errorText = null
@@ -3259,18 +3256,18 @@ fun MyAiApp(
 
     fun retryInterruptedMessage(userMessage: MessageEntity) {
         val accountId = selectedAccountId ?: return
-        if (isSending || isSwarmRunning || selectedConversationId != userMessage.conversationId) return
-        val modelId = userMessage.modelId
-            ?.takeIf { ModelCapabilityRegistry.find(it) != null }
-            ?: selectedModelId
+        if (isSending || isPreparingSend || isSwarmRunning || selectedConversationId != userMessage.conversationId) return
+        val modelId = selectedModelId
+        val settings = currentModelSettings ?: ModelCapabilityRegistry.defaultSettings(modelId)
         val retry = RetryContext(
             conversationId = userMessage.conversationId,
             accountId = accountId,
             modelId = modelId,
             message = userMessage.content,
-            settings = ModelSettingsCodec.decode(modelId, userMessage.generationSettingsJson),
+            settings = settings,
             attachmentsJson = userMessage.attachmentsJson,
-            featureFlags = effectiveFeatureFlags
+            featureFlags = effectiveFeatureFlags,
+            userMessagePersisted = true
         )
         retryContext = retry
         errorText = null
