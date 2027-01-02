@@ -29,6 +29,10 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -705,12 +709,18 @@ internal fun SwarmRegenerateChoiceDialog(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun SwarmTraceViewerSheet(trace: SwarmRunTrace, onOpenUrl: (String) -> Unit, onDismiss: () -> Unit) {
     val expandedLanes = remember(trace.runId) { mutableStateMapOf<String, Boolean>() }
     var queryExpanded by remember(trace.runId) { mutableStateOf(false) }
     var copiedLaneId by remember(trace.runId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(copiedLaneId) {
+        if (copiedLaneId != null) {
+            delay(TRACE_COPY_RESET_DELAY_MILLIS)
+            copiedLaneId = null
+        }
+    }
     val clipboard = LocalClipboardManager.current
     val presetVisuals = swarmPresetVisuals(trace.preset)
     val recipeLabel = when (trace.recipe) {
@@ -721,41 +731,86 @@ internal fun SwarmTraceViewerSheet(trace: SwarmRunTrace, onOpenUrl: (String) -> 
         SwarmRecipe.MAP_REDUCE -> trace.documentSummaryLabel?.trim()?.ifBlank { null }?.let { "Map-Reduce · ${it}" } ?: "Map-Reduce"
     }
     val distinctWaves = remember(trace.lanes) { trace.lanes.map { it.waveIndex }.distinct() }
-    ModalBottomSheet(onDismissRequest = onDismiss, shape = ZunoBottomSheetDefaults.Shape,
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, shape = ZunoBottomSheetDefaults.Shape,
         containerColor = ZunoBottomSheetDefaults.containerColor(), contentColor = ZunoBottomSheetDefaults.contentColor(),
         dragHandle = { ZunoSheetDragHandle() }) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
             ZunoBottomSheetHeader(title = "Swarm Run Trace", subtitle = "${recipeLabel} · ${presetVisuals.label}",
                 icon = Icons.Rounded.Analytics, accentColor = ZunoDesignTokens.AgentAccent, onClose = onDismiss)
-            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (trace.query.isNotBlank()) Surface(onClick = { queryExpanded = !queryExpanded }, modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)) {
-                    Column(Modifier.fillMaxWidth().animateContentSize(tween(180)).padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("PROMPT", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f))
-                        Text(trace.query.trim(), style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-                            color = MaterialTheme.colorScheme.onSurface, maxLines = if (queryExpanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (trace.query.isNotBlank()) {
+                    item(key = "trace-prompt") {
+                        val promptChevronRotation by animateFloatAsState(if (queryExpanded) 180f else 0f,
+                            animationSpec = tween(160), label = "tracePromptChevron")
+                        Surface(onClick = { queryExpanded = !queryExpanded }, modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)) {
+                            Column(Modifier.fillMaxWidth().animateContentSize(tween(180)).padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("PROMPT", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f))
+                                    DisableSelection {
+                                        Surface(onClick = {
+                                            clipboard.setText(AnnotatedString(trace.query.trim()))
+                                            copiedLaneId = "trace-prompt"
+                                        }, modifier = Modifier.minimumInteractiveComponentSize(), shape = ZunoDesignTokens.PillShape,
+                                            color = if (copiedLaneId == "trace-prompt") ZunoDesignTokens.StatusSuccess.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            border = BorderStroke(1.dp, if (copiedLaneId == "trace-prompt") ZunoDesignTokens.StatusSuccess.copy(alpha = 0.4f) else ZunoDesignTokens.SubtleBorder)) {
+                                            Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Crossfade(copiedLaneId == "trace-prompt", label = "tracePromptCopyIcon") { copied ->
+                                                    Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                                        contentDescription = if (copied) "Copied" else "Copy prompt", modifier = Modifier.size(14.dp),
+                                                        tint = if (copied) ZunoDesignTokens.StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                Text(if (copiedLaneId == "trace-prompt") "Copied" else "Copy", style = MaterialTheme.typography.labelSmall,
+                                                    color = if (copiedLaneId == "trace-prompt") ZunoDesignTokens.StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = if (queryExpanded) "Collapse prompt" else "Expand prompt",
+                                        modifier = Modifier.size(16.dp).rotate(promptChevronRotation), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(trace.query.trim(), style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+                                    color = MaterialTheme.colorScheme.onSurface, maxLines = if (queryExpanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TraceMetricTile("Calls", trace.totalCalls.toString())
-                    TraceMetricTile("Tokens", formatContextMeterTokens(trace.totalTokens))
-                    TraceMetricTile("Duration", formatSwarmDuration((trace.completedAtMillis - trace.startedAtMillis).coerceAtLeast(0L)))
-                    TraceMetricTile("Lanes", if (trace.hedgedWinCount > 0) "${trace.lanes.size} · ${trace.hedgedWinCount}H" else trace.lanes.size.toString())
+                item(key = "trace-metrics") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TraceMetricTile("Calls", trace.totalCalls.toString())
+                        TraceMetricTile("Tokens", formatContextMeterTokens(trace.totalTokens))
+                        TraceMetricTile("Duration", formatSwarmDuration((trace.completedAtMillis - trace.startedAtMillis).coerceAtLeast(0L)))
+                        TraceMetricTile("Lanes", if (trace.hedgedWinCount > 0) "${trace.lanes.size} · ${trace.hedgedWinCount}H" else trace.lanes.size.toString())
+                    }
                 }
-                if (trace.skippedFollowUpWave || trace.partialSynthesis) Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    if (trace.skippedFollowUpWave) RadarBadge("Wave 4 Skipped", true, tint = ZunoDesignTokens.StatusSuccess)
-                    if (trace.partialSynthesis) RadarBadge("Partial Synthesis", true, tint = ZunoDesignTokens.StatusWarning)
+                if (trace.skippedFollowUpWave || trace.partialSynthesis) {
+                    item(key = "trace-flags") {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (trace.skippedFollowUpWave) RadarBadge("Wave 4 Skipped", true, tint = ZunoDesignTokens.StatusSuccess)
+                            if (trace.partialSynthesis) RadarBadge("Partial Synthesis", true, tint = ZunoDesignTokens.StatusWarning)
+                        }
+                    }
                 }
-                Text("Agent Lanes", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                item(key = "trace-lanes-header") {
+                    Text("Agent Lanes", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
                 distinctWaves.forEach { waveIndex ->
                     val waveLanes = trace.lanes.filter { it.waveIndex == waveIndex }
-                    if (distinctWaves.size > 1) Text(formatSwarmWaveHeader(waveIndex, waveLanes),
-                        style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
-                        color = ZunoDesignTokens.AgentAccent.copy(alpha = 0.88f), modifier = Modifier.padding(top = 4.dp, start = 2.dp))
-                    waveLanes.forEach { lane ->
+                    if (distinctWaves.size > 1) item(key = "wave-header-$waveIndex") {
+                        Text(formatSwarmWaveHeader(waveIndex, waveLanes), style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold, color = ZunoDesignTokens.AgentAccent.copy(alpha = 0.88f),
+                            modifier = Modifier.padding(top = 4.dp, start = 2.dp))
+                    }
+                    items(items = waveLanes, key = { lane -> "lane-${lane.laneId}" }) { lane ->
                         val expanded = expandedLanes[lane.laneId] == true
                         val hasOutput = lane.outputText.isNotBlank()
                         val rotation by animateFloatAsState(if (expanded) 180f else 0f, animationSpec = tween(160), label = "traceLaneChevron")
@@ -776,15 +831,18 @@ internal fun SwarmTraceViewerSheet(trace: SwarmRunTrace, onOpenUrl: (String) -> 
                                         if (hasOutput) Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = if (expanded) "Collapse output" else "Expand output",
                                             modifier = Modifier.size(18.dp).rotate(rotation), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         if (lane.accountLabel.isNotBlank()) RadarBadge(lane.accountLabel, false)
                                         Text("${formatSwarmDuration(lane.durationMillis)} · ${formatContextMeterTokens(lane.totalTokens)} tok",
                                             style = MaterialTheme.typography.labelSmall.tabularNums(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         if (lane.sourcesCount > 0) Text("${lane.sourcesCount} ${if (lane.sourcesCount == 1) "source" else "sources"}",
                                             style = MaterialTheme.typography.labelSmall.tabularNums(), color = ZunoDesignTokens.ChatAccent)
                                     }
-                                    lane.errorNote?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall,
-                                        color = if (lane.status == SwarmLaneStatus.SKIPPED) ZunoDesignTokens.StatusWarning else MaterialTheme.colorScheme.error) }
+                                    lane.errorNote?.takeIf { it.isNotBlank() }?.let {
+                                        Text(it, style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+                                            color = if (lane.status == SwarmLaneStatus.SKIPPED) ZunoDesignTokens.StatusWarning else MaterialTheme.colorScheme.error)
+                                    }
                                 }
                                 AnimatedVisibility(visible = expanded && hasOutput) {
                                     Surface(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
@@ -796,7 +854,8 @@ internal fun SwarmTraceViewerSheet(trace: SwarmRunTrace, onOpenUrl: (String) -> 
                                                 Text("Lane output", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 DisableSelection {
                                                     Surface(onClick = { clipboard.setText(AnnotatedString(lane.outputText)); copiedLaneId = lane.laneId },
-                                                        modifier = Modifier.clip(RoundedCornerShape(8.dp)), shape = RoundedCornerShape(8.dp),
+                                                        modifier = Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(8.dp)),
+                                                        shape = RoundedCornerShape(8.dp),
                                                         color = if (copiedLaneId == lane.laneId) ZunoDesignTokens.StatusSuccess.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainer,
                                                         border = BorderStroke(1.dp, if (copiedLaneId == lane.laneId) ZunoDesignTokens.StatusSuccess.copy(alpha = 0.38f) else ZunoDesignTokens.SubtleBorder)) {
                                                         Row(Modifier.padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
@@ -822,15 +881,17 @@ internal fun SwarmTraceViewerSheet(trace: SwarmRunTrace, onOpenUrl: (String) -> 
                     }
                 }
                 if (trace.verifiedSources.isNotEmpty()) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Verified Sources", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Surface(shape = ZunoDesignTokens.PillShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)) {
-                            Text(trace.verifiedSources.size.toString(), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                style = MaterialTheme.typography.labelSmall.tabularNums(), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    item(key = "trace-sources-header") {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Verified Sources", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Surface(shape = ZunoDesignTokens.PillShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)) {
+                                Text(trace.verifiedSources.size.toString(), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    style = MaterialTheme.typography.labelSmall.tabularNums(), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
-                    trace.verifiedSources.forEach { source ->
+                    itemsIndexed(items = trace.verifiedSources, key = { idx, src -> "source-$idx-${src.url}" }) { _, source ->
                         Surface(onClick = { onOpenUrl(source.url) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer, border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)) {
                             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -853,7 +914,7 @@ internal fun SwarmTraceViewerSheet(trace: SwarmRunTrace, onOpenUrl: (String) -> 
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                item(key = "trace-bottom-spacer") { Spacer(Modifier.height(8.dp)) }
             }
         }
     }
@@ -884,7 +945,7 @@ internal fun RadarBadge(label: String, emphasized: Boolean, tint: Color? = null)
     Surface(color = (tint ?: if (emphasized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
         .copy(alpha = if (emphasized) 0.16f else 0.5f), shape = RoundedCornerShape(50),
         border = BorderStroke(1.dp, (tint ?: MaterialTheme.colorScheme.outlineVariant).copy(alpha = 0.45f))) {
-        Text(label, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall,
+        Text(label, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Content),
             color = tint ?: if (emphasized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
