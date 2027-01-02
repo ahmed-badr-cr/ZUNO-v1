@@ -53,7 +53,8 @@ internal data class RetryContext(
     val message: String,
     val settings: ModelGenerationSettings,
     val attachmentsJson: String? = null,
-    val featureFlags: ChatFeatureFlags = ChatFeatureFlags()
+    val featureFlags: ChatFeatureFlags = ChatFeatureFlags(),
+    val userMessagePersisted: Boolean = true
 )
 
 
