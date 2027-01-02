@@ -2,6 +2,7 @@ package com.ahmedbadr.myai
 
 import com.ahmedbadr.myai.app.ModelSettingsFormState
 import com.ahmedbadr.myai.app.PoolHealthUiHolder
+import com.ahmedbadr.myai.app.SwarmAgentUiState
 
 
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -301,31 +302,8 @@ fun MyAiApp(
     val pendingSwarmRetry by generationOwner.pendingSwarmRetry
     var workspaceWorldName by rememberSaveable { mutableStateOf(WorkspaceWorld.CHAT.name) }
     val workspaceWorld = if (workspaceWorldName == WorkspaceWorld.AGENT.name) WorkspaceWorld.AGENT else WorkspaceWorld.CHAT
-    val availableSwarmModels = remember { ModelCapabilityRegistry.chatModels.map { it.toSwarmModelDescriptor() } }
-    var swarmConfig by remember { mutableStateOf(SwarmConfig()) }
-    var agentAttachedDocuments by remember { mutableStateOf<List<SwarmExtractedDocument>>(emptyList<SwarmExtractedDocument>()) }
-    var isExtractingAgentDocument by remember { mutableStateOf(false) }
-    var agentDocumentError by remember { mutableStateOf<String?>(null) }
-    var customSquads by remember { mutableStateOf<List<CustomSquad>>(builtInCustomSquads()) }
-    var showCustomSquadsSheet by remember { mutableStateOf(false) }
-    var editingCustomSquad by remember { mutableStateOf<CustomSquad?>(null) }
-    val swarmConfigPersistFlow = remember { MutableStateFlow<SwarmConfig?>(null) }
-    var isMutatingCustomSquad by remember { mutableStateOf(false) }
-    var showCustomSquadEditor by remember { mutableStateOf(false) }
-    val activeCustomSquad = remember(customSquads, swarmConfig.selectedCustomSquadId) {
-        customSquads.firstOrNull { it.id == swarmConfig.selectedCustomSquadId }
-            ?: customSquads.firstOrNull() ?: builtInCustomSquads().first()
-    }
-    var customAgentSafetySettings by remember { mutableStateOf<List<ModelSafetySetting>>(emptyList<ModelSafetySetting>()) }
-    var showAgentSettingsSheet by remember { mutableStateOf(false) }
-    var inspectedSwarmTrace by remember { mutableStateOf<SwarmRunTrace?>(null) }
-    var conversationSwarmTraces by remember { mutableStateOf<Map<String, SwarmRunTrace>>(emptyMap()) }
-    var escalateTargetMessageId by remember { mutableStateOf<String?>(null) }
+    val swarmUi = remember { SwarmAgentUiState() }
     var pendingMarkdownExport by remember { mutableStateOf<PendingMarkdownExport?>(null) }
-    var pendingMarkdownSaveContent by remember { mutableStateOf<String?>(null) }
-    var markdownExportLoading by remember { mutableStateOf(false) }
-    var swarmReadyKeysCount by remember { mutableStateOf(0) }
-    var swarmReadiness by remember { mutableStateOf<SwarmPreflightReadiness?>(null) }
     val currentView = LocalView.current
     val isBackgroundServiceActive by SwarmBackgroundRunBridge.isBackgroundServiceActive.collectAsState()
     DisposableEffect(currentView, isSwarmRunning, isBackgroundServiceActive) {
