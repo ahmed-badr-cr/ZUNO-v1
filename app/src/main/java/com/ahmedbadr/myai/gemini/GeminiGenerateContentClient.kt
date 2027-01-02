@@ -208,7 +208,27 @@ class GeminiGenerateContentClient(
                         return
                     }
                     val chunk = GeminiStreamParser.parse(payload)
-                    chunk.errorMessage?.let { throw IOException(it) }
+                    if (chunk.blockReason != null) {
+                        if (chunk.usage != null && chunk.usage.totalTokenCount > 0) {
+                            send(GeminiStreamEvent(text = "", usage = chunk.usage))
+                        }
+                        val blockedMessage = GeminiErrorExplainer.explainBlockedEmptyFinishReason(chunk.blockReason)
+                        throw IOException(blockedMessage ?: "Gemini blocked this response (${chunk.blockReason}).")
+                    }
+                    if (chunk.errorMessage != null) {
+                        if (chunk.errorStatusCode != null) {
+                            val parsed = parseGeminiApiError(chunk.rawErrorPayload.orEmpty())
+                            throw GeminiApiException(
+                                httpStatus = chunk.errorStatusCode,
+                                message = chunk.errorMessage,
+                                retryAfterSeconds = parsed.retryDelaySeconds,
+                                errorReason = parsed.reason,
+                                errorService = parsed.service,
+                                isDailyQuotaExceeded = parsed.isDailyQuotaExceeded
+                            )
+                        }
+                        throw IOException(chunk.errorMessage)
+                    }
                     if (chunk.text.isNotEmpty()) emittedText = true
                     if (chunk.finishReason != null) lastFinishReason = chunk.finishReason
                     if (chunk.text.isNotEmpty() || chunk.usage != null || chunk.grounding != null || chunk.finishReason != null) {
