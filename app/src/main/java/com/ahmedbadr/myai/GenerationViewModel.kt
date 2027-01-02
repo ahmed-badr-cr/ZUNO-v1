@@ -1040,7 +1040,7 @@ internal class GenerationViewModel(
     fun retryFailedSwarmRun(
         accountsOverride: List<ApiAccountEntity>? = null,
         preferredAccountIdOverride: String? = null,
-        onBackgroundServiceStart: (() -> Unit)? = null
+        onBackgroundServiceStart: (() -> Boolean)? = null
     ): Boolean {
         val pending = pendingSwarmRetry.value ?: return false
         if (isSwarmRunning.value || isSending.value || isPreparingSend.value) return false
@@ -1074,7 +1074,7 @@ internal class GenerationViewModel(
         chatSafetySettings: List<ModelSafetySetting>,
         customAgentSafetySettings: List<ModelSafetySetting>,
         customSquad: CustomSquad? = null,
-        onBackgroundServiceStart: (() -> Unit)? = null
+        onBackgroundServiceStart: (() -> Boolean)? = null
     ): Boolean {
         if (record.requiresDocumentReattach) {
             errorText.value = "This Map-Reduce run needs its documents re-attached before retrying in Agent Swarm."
