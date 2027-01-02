@@ -326,7 +326,7 @@ class SwarmMapReduceTest {
     @Test
     fun mapReducePreservesFailedReduceGroupChildrenDisclosesExtractionTruncationAndGatesChatContext() = runBlocking {
         val sections = (1..6).map { index ->
-            SwarmDocumentSection("Section $index", ("Evidence section $index. ").repeat(900))
+            SwarmDocumentSection("Section $index", ("Evidence section $index. ").repeat(700))
         }
         val rawChars = sections.sumOf { it.text.length }
         val large = SwarmExtractedDocument(
@@ -357,7 +357,7 @@ class SwarmMapReduceTest {
                 config = SwarmConfig(
                     recipe = SwarmRecipe.MAP_REDUCE, preset = SwarmPreset.GOD_MODE,
                     workerModelOverrideId = "gemini-3.5-flash-lite", judgeModelOverrideId = "gemini-3.8-flash",
-                    maxCallsPerRun = 20, judgeStyleMode = SwarmJudgeStyleMode.CUSTOM_AGENT,
+                    maxCallsPerRun = 9, judgeStyleMode = SwarmJudgeStyleMode.CUSTOM_AGENT,
                     customJudgeInstruction = "STRICT_BULLETS_STYLE", includeRecentChatContext = true
                 ),
                 accounts = testAccounts(8), preferredAccountId = null, activeChatModelId = "gemini-3.8-flash",
@@ -374,15 +374,15 @@ class SwarmMapReduceTest {
                 staggerDelayMillis = 0L, networkRetryDelayMillis = 0L, leaseWaitRetryDelayMillis = 0L,
                 ioDispatcher = Dispatchers.Default
             ).execute(request)
-            assertTrue(outcome.partialSynthesis)
+            assertTrue("Expected partial synthesis after one reduce group fails", outcome.partialSynthesis)
             val judgePrompt = gateway.streamPrompts.single()
-            assertTrue(judgePrompt.contains("MAP_FINDING_CHUNK_1"))
-            assertTrue(judgePrompt.contains("REDUCED_OTHER_GROUP_OK"))
-            assertTrue(judgePrompt.contains("truncated during offline extraction"))
-            assertTrue(judgePrompt.contains("CONTEXT:"))
-            assertTrue(judgePrompt.contains("Focus on compliance deadlines"))
-            assertFalse(judgePrompt.contains("STRICT_BULLETS_STYLE"))
-            assertTrue(gateway.streamSettings.single().systemInstruction.contains("STRICT_BULLETS_STYLE"))
+            assertTrue("Judge prompt should preserve failed-group child MAP_FINDING_CHUNK_1", judgePrompt.contains("MAP_FINDING_CHUNK_1"))
+            assertTrue("Judge prompt should include the successfully reduced sibling group", judgePrompt.contains("REDUCED_OTHER_GROUP_OK"))
+            assertTrue("Judge prompt should disclose offline extraction truncation", judgePrompt.contains("truncated during offline extraction"))
+            assertTrue("Judge prompt should include the recent-chat context section", judgePrompt.contains("CONTEXT:"))
+            assertTrue("Judge prompt should include the supplied recent-chat turn", judgePrompt.contains("Focus on compliance deadlines"))
+            assertFalse("Custom judge instruction should not leak into the judge prompt body", judgePrompt.contains("STRICT_BULLETS_STYLE"))
+            assertTrue("Custom judge instruction should be wired through the judge system instruction", gateway.streamSettings.single().systemInstruction.contains("STRICT_BULLETS_STYLE"))
         } finally {
             storeDir.deleteRecursively()
         }
