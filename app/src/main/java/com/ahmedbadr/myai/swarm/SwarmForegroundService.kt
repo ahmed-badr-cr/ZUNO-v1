@@ -135,8 +135,8 @@ internal object SwarmBackgroundRunBridge {
     fun onRunStarted(
         runId: String,
         initialState: SwarmExecutionState,
-        onStopRequested: (SwarmStopReason) -> Unit,
-        conversationId: String? = null
+        conversationId: String? = null,
+        onStopRequested: (SwarmStopReason) -> Unit
     ) {
         synchronized(lock) {
             activeRunId = runId
