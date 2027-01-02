@@ -8,10 +8,12 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.ahmedbadr.myai.MainActivity
@@ -35,6 +37,33 @@ internal data class SwarmBackgroundNotificationModel(
     val isIndeterminate: Boolean,
     val isTerminal: Boolean
 )
+
+internal fun shouldKeepSwarmScreenAwake(isSwarmRunning: Boolean, isBackgroundServiceActive: Boolean): Boolean =
+    isSwarmRunning && !isBackgroundServiceActive
+
+internal fun shouldPostBackgroundStatusNotification(canPostNotifications: Boolean, isAppInForeground: Boolean): Boolean =
+    canPostNotifications && !isAppInForeground
+
+internal fun buildPlanApprovalAlertNotificationModel(
+    state: SwarmExecutionState
+): SwarmBackgroundNotificationModel = SwarmBackgroundNotificationModel(
+    title = "ZUNO Agent · Plan ready for approval",
+    body = "Tap to review and approve the ${state.recipe.name.lowercase().replace('_', ' ')} plan so Swarm can continue.",
+    progressTotal = 0,
+    progressDone = 0,
+    isIndeterminate = false,
+    isTerminal = false
+)
+
+internal fun buildTimeoutNotificationModel(): SwarmBackgroundNotificationModel =
+    SwarmBackgroundNotificationModel(
+        title = "ZUNO Agent · Background time limit",
+        body = "Stopped by Android background time limit. Tap to open ZUNO and retry.",
+        progressTotal = 0,
+        progressDone = 0,
+        isIndeterminate = false,
+        isTerminal = true
+    )
 
 internal fun isTerminalSwarmPhase(phase: SwarmExecutionPhase): Boolean =
     phase == SwarmExecutionPhase.COMPLETED ||
@@ -97,16 +126,25 @@ internal object SwarmBackgroundRunBridge {
 
     private var activeRunId: String? = null
     private var stopCallback: ((SwarmStopReason) -> Unit)? = null
+    private val _isBackgroundServiceActive = MutableStateFlow(false)
+    val isBackgroundServiceActive: StateFlow<Boolean> = _isBackgroundServiceActive.asStateFlow()
+    private var appInForeground: Boolean = false
+    private var activeConversationId: String? = null
+    private var lastConversationId: String? = null
 
     fun onRunStarted(
         runId: String,
         initialState: SwarmExecutionState,
+        conversationId: String? = null,
         onStopRequested: (SwarmStopReason) -> Unit
     ) {
         synchronized(lock) {
             activeRunId = runId
             stopCallback = onStopRequested
             _activeState.value = initialState
+            _isBackgroundServiceActive.value = false
+            activeConversationId = conversationId?.takeIf(String::isNotBlank)
+            if (activeConversationId != null) lastConversationId = activeConversationId
         }
     }
 
@@ -122,7 +160,52 @@ internal object SwarmBackgroundRunBridge {
                 _activeState.value = finalState
                 activeRunId = null
                 stopCallback = null
+                activeConversationId = null
+                _isBackgroundServiceActive.value = false
             }
+        }
+    }
+
+    fun setConversationId(runId: String, conversationId: String?) {
+        synchronized(lock) {
+            if (activeRunId == runId && !conversationId.isNullOrBlank()) {
+                activeConversationId = conversationId
+                lastConversationId = conversationId
+            }
+        }
+    }
+
+    fun targetConversationId(): String? = synchronized(lock) { activeConversationId ?: lastConversationId }
+
+    fun markStartRequested(runId: String) {
+        synchronized(lock) {
+            if (activeRunId == runId) _isBackgroundServiceActive.value = true
+        }
+    }
+
+    fun markForegroundAttached() {
+        synchronized(lock) {
+            _isBackgroundServiceActive.value = activeRunId != null
+        }
+    }
+
+    fun markForegroundDetached() {
+        synchronized(lock) { _isBackgroundServiceActive.value = false }
+    }
+
+    fun setAppInForeground(inForeground: Boolean) {
+        synchronized(lock) { appInForeground = inForeground }
+    }
+
+    fun isAppInForeground(): Boolean = synchronized(lock) { appInForeground }
+
+    fun clearIfActive() {
+        synchronized(lock) {
+            activeRunId = null
+            stopCallback = null
+            activeConversationId = null
+            _isBackgroundServiceActive.value = false
+            _activeState.value = null
         }
     }
 
@@ -140,6 +223,10 @@ internal object SwarmBackgroundRunBridge {
         synchronized(lock) {
             activeRunId = null
             stopCallback = null
+            activeConversationId = null
+            lastConversationId = null
+            appInForeground = false
+            _isBackgroundServiceActive.value = false
             _activeState.value = null
         }
     }
@@ -153,6 +240,7 @@ internal class SwarmForegroundService : Service() {
         const val NOTIFICATION_ID_COMPLETION = 4402
         const val ACTION_START_OR_SYNC = "com.ahmedbadr.myai.swarm.ACTION_START_OR_SYNC"
         const val ACTION_STOP_SWARM = "com.ahmedbadr.myai.swarm.ACTION_STOP_SWARM"
+        const val EXTRA_CONVERSATION_ID = "com.ahmedbadr.myai.swarm.EXTRA_CONVERSATION_ID"
 
         fun canPostNotifications(context: Context): Boolean =
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -176,16 +264,32 @@ internal class SwarmForegroundService : Service() {
                 context.stopService(Intent(context, SwarmForegroundService::class.java))
             }
         }
+
+        fun cancelStatusNotifications(context: Context) {
+            runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID_COMPLETION) }
+        }
+
+        fun buildNotificationSettingsIntent(context: Context): Intent {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+            }
+            return intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     @Volatile private var isStopping = false
     private var collectorJob: Job? = null
     private var lastRenderedModel: SwarmBackgroundNotificationModel? = null
+    private var alertedPlanApprovalRunId: String? = null
     private val notificationManager: NotificationManager?
         get() = getSystemService(NotificationManager::class.java)
 
     private fun stopForegroundAndSelf(startId: Int? = null) {
+        SwarmBackgroundRunBridge.markForegroundDetached()
         isStopping = true
         collectorJob?.cancel()
         collectorJob = null
@@ -219,10 +323,13 @@ internal class SwarmForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_SWARM) {
             SwarmBackgroundRunBridge.requestStop(SwarmStopReason.USER_STOP)
+            SwarmBackgroundRunBridge.markForegroundDetached()
             stopForegroundAndSelf(startId)
             return START_NOT_STICKY
         }
 
+        notificationManager?.cancel(NOTIFICATION_ID_COMPLETION)
+        alertedPlanApprovalRunId = null
         isStopping = false
         val model = SwarmBackgroundRunBridge.activeState.value
             ?.let(::buildSwarmNotificationModel)
@@ -245,16 +352,35 @@ internal class SwarmForegroundService : Service() {
             lastRenderedModel = model
         }.isSuccess
         if (!foregroundStarted) {
+            SwarmBackgroundRunBridge.markForegroundDetached()
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        SwarmBackgroundRunBridge.markForegroundAttached()
 
         if (!SwarmBackgroundRunBridge.hasActiveRun()) {
+            val finishedState = SwarmBackgroundRunBridge.activeState.value
+            if (finishedState != null &&
+                (finishedState.phase == SwarmExecutionPhase.COMPLETED ||
+                    finishedState.phase == SwarmExecutionPhase.FAILED)
+            ) {
+                maybePostStatusNotification(buildSwarmNotificationModel(finishedState))
+            }
             stopForegroundAndSelf(startId)
             return START_NOT_STICKY
         }
         ensureStateCollector()
         return START_NOT_STICKY
+    }
+
+    private fun maybePostStatusNotification(model: SwarmBackgroundNotificationModel) {
+        if (shouldPostBackgroundStatusNotification(
+                canPostNotifications(this),
+                SwarmBackgroundRunBridge.isAppInForeground()
+            )
+        ) {
+            notificationManager?.notify(NOTIFICATION_ID_COMPLETION, buildCompletionNotification(model))
+        }
     }
 
     private fun ensureStateCollector() {
@@ -271,23 +397,30 @@ internal class SwarmForegroundService : Service() {
                 }
                 val rendered = buildSwarmNotificationModel(state)
                 if (rendered.isTerminal) {
-                    if (canPostNotifications(this@SwarmForegroundService) &&
-                        (state.phase == SwarmExecutionPhase.COMPLETED ||
-                            state.phase == SwarmExecutionPhase.FAILED)
+                    if (state.phase == SwarmExecutionPhase.COMPLETED ||
+                        state.phase == SwarmExecutionPhase.FAILED
                     ) {
-                        notificationManager?.notify(
-                            NOTIFICATION_ID_COMPLETION,
-                            buildCompletionNotification(rendered)
-                        )
+                        maybePostStatusNotification(rendered)
                     }
                     stopForegroundAndSelf()
-                } else if (!isStopping && SwarmBackgroundRunBridge.hasActiveRun() && rendered != lastRenderedModel) {
-                    lastRenderedModel = rendered
-                    if (canPostNotifications(this@SwarmForegroundService)) {
-                        notificationManager?.notify(
-                            NOTIFICATION_ID_ONGOING,
-                            buildOngoingNotification(rendered)
-                        )
+                } else if (!isStopping && SwarmBackgroundRunBridge.hasActiveRun()) {
+                    if (state.phase == SwarmExecutionPhase.AWAITING_PLAN_APPROVAL) {
+                        if (alertedPlanApprovalRunId != state.runId) {
+                            alertedPlanApprovalRunId = state.runId
+                            maybePostStatusNotification(buildPlanApprovalAlertNotificationModel(state))
+                        }
+                    } else if (alertedPlanApprovalRunId == state.runId) {
+                        alertedPlanApprovalRunId = null
+                        notificationManager?.cancel(NOTIFICATION_ID_COMPLETION)
+                    }
+                    if (rendered != lastRenderedModel) {
+                        lastRenderedModel = rendered
+                        if (canPostNotifications(this@SwarmForegroundService)) {
+                            notificationManager?.notify(
+                                NOTIFICATION_ID_ONGOING,
+                                buildOngoingNotification(rendered)
+                            )
+                        }
                     }
                 }
             }
@@ -326,6 +459,9 @@ internal class SwarmForegroundService : Service() {
     private fun openMainActivityPendingIntent(): PendingIntent {
         val intent = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        SwarmBackgroundRunBridge.targetConversationId()?.takeIf(String::isNotBlank)?.let {
+            intent.putExtra(EXTRA_CONVERSATION_ID, it)
+        }
         return PendingIntent.getActivity(
             this,
             4403,
@@ -346,6 +482,7 @@ internal class SwarmForegroundService : Service() {
 
     private fun handleTimeout(startId: Int) {
         SwarmBackgroundRunBridge.requestStop(SwarmStopReason.BACKGROUND_TIMEOUT)
+        maybePostStatusNotification(buildTimeoutNotificationModel())
         stopForegroundAndSelf(startId)
     }
 
@@ -358,6 +495,7 @@ internal class SwarmForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        SwarmBackgroundRunBridge.markForegroundDetached()
         isStopping = true
         collectorJob?.cancel()
         serviceScope.cancel()

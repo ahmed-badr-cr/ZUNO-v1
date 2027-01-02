@@ -69,11 +69,12 @@ internal fun incomingShareBlockReason(
     isAnalyzingAudio: Boolean,
     isLiveTranscriptionActiveOrConnecting: Boolean,
     isLiveVoiceActiveOrConnecting: Boolean,
-    isEditingMessage: Boolean
+    isEditingMessage: Boolean,
+    isSwarmRunning: Boolean = false
 ): IncomingShareBlockReason? {
     if (
         isSending || isPreparingSend || isTranscribing || isAnalyzingAudio ||
-        isLiveTranscriptionActiveOrConnecting || isLiveVoiceActiveOrConnecting
+        isLiveTranscriptionActiveOrConnecting || isLiveVoiceActiveOrConnecting || isSwarmRunning
     ) {
         return IncomingShareBlockReason.ACTIVE_TASK
     }

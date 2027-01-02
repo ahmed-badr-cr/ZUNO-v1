@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -126,7 +127,9 @@ internal fun SwarmSettingsSheet(
     onResetDefaults: () -> Unit,
     onOpenApiPoolSettings: () -> Unit,
     onDismiss: () -> Unit,
-    onToggleBackgroundRunService: ((Boolean) -> Unit)? = null
+    onToggleBackgroundRunService: ((Boolean) -> Unit)? = null,
+    notificationPermissionWarning: String? = null,
+    onOpenNotificationSettings: (() -> Unit)? = null
 ) {
     val resolved = resolveSwarmModels(config, availableModels, activeChatModelId)
     val effectiveWorkerDescriptor = availableModels.firstOrNull { it.id == resolved.nonSearchWorkerModelId }
@@ -503,6 +506,37 @@ internal fun SwarmSettingsSheet(
                                 if (onToggleBackgroundRunService != null) onToggleBackgroundRunService(enabled)
                                 else onUpdateConfig(config.copy(backgroundRunServiceEnabled = enabled))
                             })
+                    }
+                    if (!notificationPermissionWarning.isNullOrBlank()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = notificationPermissionWarning,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                if (onOpenNotificationSettings != null) {
+                                    TextButton(
+                                        onClick = onOpenNotificationSettings,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(
+                                            text = "Open Notification Settings",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -122,7 +122,8 @@ class AppLifecyclePolicyTest {
             isAnalyzingAudio: Boolean = false,
             isLiveTranscriptionActiveOrConnecting: Boolean = false,
             isLiveVoiceActiveOrConnecting: Boolean = false,
-            isEditingMessage: Boolean = false
+            isEditingMessage: Boolean = false,
+            isSwarmRunning: Boolean = false
         ) = incomingShareBlockReason(
             isSending = isSending,
             isPreparingSend = isPreparingSend,
@@ -130,7 +131,8 @@ class AppLifecyclePolicyTest {
             isAnalyzingAudio = isAnalyzingAudio,
             isLiveTranscriptionActiveOrConnecting = isLiveTranscriptionActiveOrConnecting,
             isLiveVoiceActiveOrConnecting = isLiveVoiceActiveOrConnecting,
-            isEditingMessage = isEditingMessage
+            isEditingMessage = isEditingMessage,
+            isSwarmRunning = isSwarmRunning
         )
 
         assertEquals(IncomingShareBlockReason.ACTIVE_TASK, reason(isPreparingSend = true))
@@ -149,6 +151,11 @@ class AppLifecyclePolicyTest {
         assertEquals(
             IncomingShareBlockReason.ACTIVE_TASK,
             reason(isPreparingSend = true, isEditingMessage = true)
+        )
+        assertEquals(IncomingShareBlockReason.ACTIVE_TASK, reason(isSwarmRunning = true))
+        assertEquals(
+            IncomingShareBlockReason.ACTIVE_TASK,
+            reason(isSwarmRunning = true, isEditingMessage = true)
         )
         assertEquals(null, reason())
 

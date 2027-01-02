@@ -704,7 +704,7 @@ internal class GenerationViewModel(
         persistedUserGenerationSettingsJson: String? = null,
         attachedDocuments: List<SwarmExtractedDocument> = emptyList<SwarmExtractedDocument>(),
         existingUserMessageId: String? = null,
-        onBackgroundServiceStart: (() -> Unit)? = null
+        onBackgroundServiceStart: (() -> Boolean)? = null
     ) {
         val effectiveQuery = query.trim().ifBlank {
             if (config.recipe == SwarmRecipe.MAP_REDUCE && attachedDocuments.isNotEmpty()) MAP_REDUCE_DEFAULT_QUERY else ""
@@ -736,7 +736,7 @@ internal class GenerationViewModel(
             var targetConversationId: String? = conversationId
             var persistedUserMessageId: String? = existingUserMessageId
             val runId = UUID.randomUUID().toString()
-            val useBackgroundService = config.backgroundRunServiceEnabled
+            var useBackgroundService = config.backgroundRunServiceEnabled
             if (useBackgroundService) {
                 val initialBgState = SwarmExecutionState(
                     runId = runId,
@@ -750,9 +750,16 @@ internal class GenerationViewModel(
                 SwarmBackgroundRunBridge.onRunStarted(
                     runId = runId,
                     initialState = initialBgState,
-                    onStopRequested = { reason -> stopSwarmRun(reason) }
+                    onStopRequested = { reason -> stopSwarmRun(reason) },
+                    conversationId = targetConversationId
                 )
-                onBackgroundServiceStart?.invoke()
+                val serviceStarted = onBackgroundServiceStart?.invoke() ?: false
+                if (serviceStarted) {
+                    SwarmBackgroundRunBridge.markStartRequested(runId)
+                } else {
+                    SwarmBackgroundRunBridge.onRunFinished(runId, null)
+                    useBackgroundService = false
+                }
             }
             fun currentRetry(conversationId: String, userMessageId: String) = PendingSwarmRetry(
                 conversationId = conversationId,
@@ -780,6 +787,7 @@ internal class GenerationViewModel(
                     onConversationCreated?.invoke(created.id)
                 }
                 val resolvedConversationId = targetConversationId ?: return@launch
+                if (useBackgroundService) SwarmBackgroundRunBridge.setConversationId(runId, resolvedConversationId)
                 if (persistedUserMessageId == null) {
                     val savedUser = localData.appendMessage(
                         conversationId = resolvedConversationId,
@@ -1032,7 +1040,7 @@ internal class GenerationViewModel(
     fun retryFailedSwarmRun(
         accountsOverride: List<ApiAccountEntity>? = null,
         preferredAccountIdOverride: String? = null,
-        onBackgroundServiceStart: (() -> Unit)? = null
+        onBackgroundServiceStart: (() -> Boolean)? = null
     ): Boolean {
         val pending = pendingSwarmRetry.value ?: return false
         if (isSwarmRunning.value || isSending.value || isPreparingSend.value) return false
@@ -1066,7 +1074,7 @@ internal class GenerationViewModel(
         chatSafetySettings: List<ModelSafetySetting>,
         customAgentSafetySettings: List<ModelSafetySetting>,
         customSquad: CustomSquad? = null,
-        onBackgroundServiceStart: (() -> Unit)? = null
+        onBackgroundServiceStart: (() -> Boolean)? = null
     ): Boolean {
         if (record.requiresDocumentReattach) {
             errorText.value = "This Map-Reduce run needs its documents re-attached before retrying in Agent Swarm."
@@ -1481,6 +1489,7 @@ internal class GenerationViewModel(
 
     override fun onCleared() {
         if (SwarmBackgroundRunBridge.hasActiveRun()) SwarmBackgroundRunBridge.requestStop()
+        SwarmBackgroundRunBridge.clearIfActive()
         cancelAutoCompaction()
         generationScope.cancel()
         super.onCleared()

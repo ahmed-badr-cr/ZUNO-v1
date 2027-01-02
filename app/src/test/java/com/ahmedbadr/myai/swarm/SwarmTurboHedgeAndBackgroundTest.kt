@@ -230,6 +230,96 @@ class SwarmTurboHedgeAndBackgroundTest {
             index == 1, 1_700_000_000_000L, 1_700_000_000_000L
         )
     }
+
+    @Test
+    fun screenWakeAndBackgroundNotificationPoliciesAndSpecialAlertModels() {
+        assertTrue(shouldKeepSwarmScreenAwake(isSwarmRunning = true, isBackgroundServiceActive = false))
+        assertFalse(shouldKeepSwarmScreenAwake(isSwarmRunning = true, isBackgroundServiceActive = true))
+        assertFalse(shouldKeepSwarmScreenAwake(isSwarmRunning = false, isBackgroundServiceActive = false))
+        assertFalse(shouldKeepSwarmScreenAwake(isSwarmRunning = false, isBackgroundServiceActive = true))
+
+        assertTrue(shouldPostBackgroundStatusNotification(canPostNotifications = true, isAppInForeground = false))
+        assertFalse(shouldPostBackgroundStatusNotification(canPostNotifications = true, isAppInForeground = true))
+        assertFalse(shouldPostBackgroundStatusNotification(canPostNotifications = false, isAppInForeground = false))
+        assertFalse(shouldPostBackgroundStatusNotification(canPostNotifications = false, isAppInForeground = true))
+
+        val approvalModel = buildPlanApprovalAlertNotificationModel(
+            SwarmExecutionState(
+                runId = "run-plan",
+                recipe = SwarmRecipe.DEEP_RESEARCH,
+                phase = SwarmExecutionPhase.AWAITING_PLAN_APPROVAL
+            )
+        )
+        assertTrue(approvalModel.title.contains("approval", ignoreCase = true))
+        assertTrue(approvalModel.body.contains("approve", ignoreCase = true))
+        assertFalse(approvalModel.isTerminal)
+        assertFalse(approvalModel.isIndeterminate)
+
+        val timeoutModel = buildTimeoutNotificationModel()
+        assertTrue(timeoutModel.title.contains("time limit", ignoreCase = true))
+        assertTrue(timeoutModel.body.contains("Stopped by Android background time limit"))
+        assertTrue(timeoutModel.isTerminal)
+    }
+
+    @Test
+    fun backgroundBridgeTracksActiveServiceStateForegroundConversationDeepLinkAndClearIfActive() {
+        SwarmBackgroundRunBridge.resetForTests()
+        try {
+            SwarmBackgroundRunBridge.onRunStarted(
+                "run-bg",
+                SwarmExecutionState(
+                    runId = "run-bg",
+                    phase = SwarmExecutionPhase.PLANNING,
+                    statusLabel = "Starting..."
+                ),
+                onStopRequested = {},
+                conversationId = "conv-initial"
+            )
+            assertFalse(SwarmBackgroundRunBridge.isBackgroundServiceActive.value)
+            assertEquals("conv-initial", SwarmBackgroundRunBridge.targetConversationId())
+
+            SwarmBackgroundRunBridge.markStartRequested("run-bg")
+            assertTrue(SwarmBackgroundRunBridge.isBackgroundServiceActive.value)
+
+            SwarmBackgroundRunBridge.setConversationId("run-bg", "conv-created")
+            assertEquals("conv-created", SwarmBackgroundRunBridge.targetConversationId())
+
+            SwarmBackgroundRunBridge.setAppInForeground(true)
+            assertTrue(SwarmBackgroundRunBridge.isAppInForeground())
+            SwarmBackgroundRunBridge.setAppInForeground(false)
+            assertFalse(SwarmBackgroundRunBridge.isAppInForeground())
+
+            SwarmBackgroundRunBridge.markForegroundDetached()
+            assertFalse(SwarmBackgroundRunBridge.isBackgroundServiceActive.value)
+            SwarmBackgroundRunBridge.markForegroundAttached()
+            assertTrue(SwarmBackgroundRunBridge.isBackgroundServiceActive.value)
+
+            SwarmBackgroundRunBridge.onRunFinished(
+                "run-bg",
+                SwarmExecutionState(
+                    runId = "run-bg",
+                    phase = SwarmExecutionPhase.COMPLETED,
+                    statusLabel = "Completed"
+                )
+            )
+            assertFalse(SwarmBackgroundRunBridge.hasActiveRun())
+            assertFalse(SwarmBackgroundRunBridge.isBackgroundServiceActive.value)
+            assertEquals("conv-created", SwarmBackgroundRunBridge.targetConversationId())
+
+            SwarmBackgroundRunBridge.onRunStarted(
+                "run-clear",
+                SwarmExecutionState(runId = "run-clear", phase = SwarmExecutionPhase.PLANNING),
+                onStopRequested = {}
+            )
+            SwarmBackgroundRunBridge.markStartRequested("run-clear")
+            SwarmBackgroundRunBridge.clearIfActive()
+            assertFalse(SwarmBackgroundRunBridge.hasActiveRun())
+            assertFalse(SwarmBackgroundRunBridge.isBackgroundServiceActive.value)
+            assertNull(SwarmBackgroundRunBridge.activeState.value)
+        } finally {
+            SwarmBackgroundRunBridge.resetForTests()
+        }
+    }
 }
 
 private class TestSwarmStore : SwarmKeyValueStore {
@@ -248,4 +338,6 @@ private class TestPoolStore : PoolKeyValueStore {
     override fun putStringSync(key: String, value: String): Boolean { strings[key] = value; return true }
     override fun allKeys(): Set<String> = strings.keys.toSet()
     override fun removeKeys(keys: Set<String>) { keys.forEach(strings::remove) }
+
+
 }
