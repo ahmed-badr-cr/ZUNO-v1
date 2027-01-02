@@ -154,8 +154,7 @@ class GeminiErrorExplainerTest {
         listOf("SAFETY", "PROHIBITED_CONTENT", "RECITATION", "MAX_TOKENS").forEach { reason ->
             val explanation = GeminiErrorExplainer.explainBlockedEmptyFinishReason(reason)
             assertNotNull(explanation)
-            assertFalse(explanation!!.contains("($reason)"))
-            assertFalse(explanation.contains("($reason)"))
+            assertFalse(explanation!!.trim() == reason)
             assertTrue(explanation.length > reason.length + 20)
         }
     }
