@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Process
 import android.provider.MediaStore
 import java.io.File
 import java.io.PrintWriter
@@ -126,8 +127,23 @@ private fun deviceSummary(): String = runCatching {
     "${Build.MANUFACTURER} ${Build.MODEL}; Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}); ABI ${Build.SUPPORTED_ABIS.joinToString(",")}"
 }.getOrDefault("(unavailable)")
 
+internal fun filterLogcatLinesForPid(rawOutput: String, pid: Int): String =
+    rawOutput.lineSequence()
+        .filter { line ->
+            val tokens = line.trim().split(Regex("\\s+"))
+            tokens.size >= 4 && tokens[2] == pid.toString()
+        }
+        .joinToString("\n")
+        .trim()
+
 private fun captureLogcatTail(): String? = runCatching {
-    val process = ProcessBuilder("logcat", "-d", "-v", "threadtime", "-t", "400")
+    val pid = Process.myPid()
+    val command = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        listOf("logcat", "-d", "-v", "threadtime", "--pid=$pid", "-t", "200")
+    } else {
+        listOf("logcat", "-d", "-v", "threadtime", "-t", "400")
+    }
+    val process = ProcessBuilder(command)
         .redirectErrorStream(true)
         .start()
     val executor = Executors.newSingleThreadExecutor()
@@ -144,7 +160,8 @@ private fun captureLogcatTail(): String? = runCatching {
             }
             output.toString()
         }
-        future.get(2, TimeUnit.SECONDS).take(65_536)
+        val raw = future.get(2, TimeUnit.SECONDS).take(65_536)
+        filterLogcatLinesForPid(raw, pid).takeIf { it.isNotBlank() }
     } finally {
         process.destroy()
         executor.shutdownNow()
