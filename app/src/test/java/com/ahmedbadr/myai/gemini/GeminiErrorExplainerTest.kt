@@ -149,4 +149,35 @@ class GeminiErrorExplainerTest {
         assertNotNull(error)
         assertEquals("Gemini returned no text", error!!.message)
     }
+    @Test
+    fun explainsBlockedEmptyFinishReasonsInUserFacingLanguage() {
+        listOf("SAFETY", "PROHIBITED_CONTENT", "RECITATION", "MAX_TOKENS").forEach { reason ->
+            val explanation = GeminiErrorExplainer.explainBlockedEmptyFinishReason(reason)
+            assertNotNull(explanation)
+            assertFalse(explanation!!.contains("($reason)"))
+            assertFalse(explanation.contains("($reason)"))
+            assertTrue(explanation.length > reason.length + 20)
+        }
+    }
+
+    @Test
+    fun parsesEmbeddedQuotaErrorRetryDelayAndDailyQuotaFlags() {
+        val payload = """{"error":{"code":429,"message":"Quota exceeded","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"12.5s"},{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"GenerateRequestsPerDayPerProject","quotaMetric":"generativelanguage.googleapis.com/generate_requests_per_day"}]}]}}"""
+        val chunk = GeminiStreamParser.parse(payload)
+        val parsed = parseGeminiApiError(chunk.rawErrorPayload.orEmpty())
+
+        assertEquals(429, chunk.errorStatusCode)
+        assertEquals(13L, parsed.retryDelaySeconds)
+        assertTrue(parsed.isDailyQuotaExceeded)
+        val failure = GeminiApiException(
+            httpStatus = chunk.errorStatusCode!!,
+            message = chunk.errorMessage.orEmpty(),
+            retryAfterSeconds = parsed.retryDelaySeconds,
+            isDailyQuotaExceeded = parsed.isDailyQuotaExceeded
+        )
+        assertEquals(429, failure.httpStatus)
+        assertEquals(13L, failure.retryAfterSeconds)
+        assertTrue(failure.isDailyQuotaExceeded)
+    }
+
 }
