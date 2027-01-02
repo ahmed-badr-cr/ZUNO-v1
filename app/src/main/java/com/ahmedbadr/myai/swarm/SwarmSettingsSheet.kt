@@ -46,6 +46,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -152,8 +153,10 @@ internal fun SwarmSettingsSheet(
     val safetyMap = remember(customSafetySettings) { customSafetySettings.associate { it.category to it.threshold } }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showFineTuning by remember { mutableStateOf(false) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
+        sheetState = sheetState,
         onDismissRequest = onDismiss,
         shape = ZunoBottomSheetDefaults.Shape,
         containerColor = ZunoBottomSheetDefaults.containerColor(),
