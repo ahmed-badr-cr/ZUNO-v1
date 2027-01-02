@@ -1,5 +1,7 @@
 package com.ahmedbadr.myai.swarm
 
+internal const val SWARM_MAX_CUSTOM_JUDGE_INSTRUCTION_CHARS = 1_200
+
 internal enum class WorkspaceWorld { CHAT, AGENT }
 internal enum class SwarmRecipe { DEEP_RESEARCH, WAR_ROOM, BEST_OF_N, CUSTOM_SQUAD, MAP_REDUCE }
 internal enum class SwarmPreset { TURBO, BALANCED, GOD_MODE }
@@ -7,7 +9,7 @@ internal enum class SwarmAgentRole { PLANNER, WEB_SEARCHER, GAP_DETECTOR, VERIFI
 internal enum class SwarmReserveMode { SOFT, STRICT }
 internal enum class SwarmSafetyMode { MATCH_CHAT, CUSTOM }
 internal enum class SwarmJudgeStyleMode { CLEAN_NEUTRAL, CUSTOM_AGENT, BORROW_CHAT_STYLE }
-internal enum class SwarmThinkingTier { AUTO, LOW, MEDIUM, HIGH, XHIGH }
+internal enum class SwarmThinkingTier { AUTO, MINIMAL, LOW, MEDIUM, HIGH, XHIGH }
 internal enum class SwarmOutputLengthTier { AUTO, COMPACT, STANDARD, LONG, MAX }
 internal enum class SwarmLaneStatus { QUEUED, RUNNING, COMPLETED, FILTERED_SAFETY, SKIPPED, FAILED }
 
@@ -44,8 +46,13 @@ internal data class SwarmModelDescriptor(
     val supportsGoogleSearch: Boolean = false,
     val supportsUrlContext: Boolean = false,
     val supportsSafetySettings: Boolean = true,
-    val supportsSystemInstruction: Boolean = true
-)
+    val supportsSystemInstruction: Boolean = true,
+    val supportsSampling: Boolean = false
+) {
+    val supportsThinkingLevels: Boolean get() = thinkingLevels.isNotEmpty()
+    val supportsThinkingBudget: Boolean get() = thinkingBudgetMax != null
+    val supportsAnyThinking: Boolean get() = supportsThinkingLevels || supportsThinkingBudget
+}
 
 internal data class SwarmConfig(
     val recipe: SwarmRecipe = SwarmRecipe.DEEP_RESEARCH,
@@ -71,7 +78,11 @@ internal data class SwarmConfig(
     val deepResearchAngleCountOverride: Int? = null,
     val deepResearchVerificationEnabled: Boolean = true,
     val bestOfNContestantCountOverride: Int? = null,
-    val includeRecentChatContext: Boolean = true
+    val includeRecentChatContext: Boolean = true,
+    val workerThinkingBudgetOverride: Int? = null,
+    val judgeThinkingBudgetOverride: Int? = null,
+    val workerTemperatureOverride: Double? = null,
+    val judgeTemperatureOverride: Double? = null
 )
 
 internal data class TournamentContestantProfile(
