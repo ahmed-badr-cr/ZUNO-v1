@@ -4665,68 +4665,68 @@ fun MyAiApp(
                                         workspaceWorldName = newWorld.name
                                     }
                                 },
-                                config = swarmConfig,
+                                config = swarmUi.swarmConfig,
                                 onSelectRecipe = { newRecipe ->
-                                    val updated = swarmConfig.copy(recipe = newRecipe); swarmConfig = updated
+                                    val updated = swarmUi.swarmConfig.copy(recipe = newRecipe); swarmUi.swarmConfig = updated
                                     scope.launch(Dispatchers.IO) { runCatching { swarmPreferencesStore.saveConfig(updated) } }
                                 },
                                 onToggleRequirePlanApproval = {
-                                    val updated = swarmConfig.copy(requirePlanApproval = !swarmConfig.requirePlanApproval)
-                                    swarmConfig = updated
+                                    val updated = swarmUi.swarmConfig.copy(requirePlanApproval = !swarmUi.swarmConfig.requirePlanApproval)
+                                    swarmUi.swarmConfig = updated
                                     scope.launch(Dispatchers.IO) { runCatching { swarmPreferencesStore.saveConfig(updated) } }
                                 },
                                 onCyclePreset = {
-                                    val nextPreset = when (swarmConfig.preset) {
+                                    val nextPreset = when (swarmUi.swarmConfig.preset) {
                                         SwarmPreset.TURBO -> SwarmPreset.BALANCED
                                         SwarmPreset.BALANCED -> SwarmPreset.GOD_MODE
                                         SwarmPreset.GOD_MODE -> SwarmPreset.TURBO
                                     }
-                                    val updated = swarmConfig.copy(preset = nextPreset); swarmConfig = updated
+                                    val updated = swarmUi.swarmConfig.copy(preset = nextPreset); swarmUi.swarmConfig = updated
                                     scope.launch(Dispatchers.IO) { runCatching { swarmPreferencesStore.saveConfig(updated) } }
                                 },
-                                onOpenAgentSettings = { showAgentSettingsSheet = true },
-                                selectedCustomSquadName = activeCustomSquad.name,
-                                onOpenCustomSquads = { showCustomSquadsSheet = true },
+                                onOpenAgentSettings = { swarmUi.showAgentSettingsSheet = true },
+                                selectedCustomSquadName = swarmUi.activeCustomSquad.name,
+                                onOpenCustomSquads = { swarmUi.showCustomSquadsSheet = true },
                                 preFlightEstimate = preFlight, isSwarmRunning = isSwarmRunning,
-                                canLaunchSwarm = canLaunchSwarmNow && swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true) && !isExtractingAgentDocument,
-                                readinessBlockingReason = swarmReadiness?.takeIf { !it.isLaunchable }?.blockingReason,
+                                canLaunchSwarm = canLaunchSwarmNow && swarmUi.swarmReadyKeysCount > 0 && (swarmUi.swarmReadiness?.isLaunchable ?: true) && !swarmUi.isExtractingAgentDocument,
+                                readinessBlockingReason = swarmUi.swarmReadiness?.takeIf { !it.isLaunchable }?.blockingReason,
                                 onOpenApiPoolSettings = {
                                     settingsInitialTab = SettingsTab.API_QUOTA
                                     showSettings = true
                                 },
-                                attachedDocuments = agentAttachedDocuments,
-                                isExtractingDocument = isExtractingAgentDocument,
-                                documentIntakeError = agentDocumentError,
+                                attachedDocuments = swarmUi.agentAttachedDocuments,
+                                isExtractingDocument = swarmUi.isExtractingAgentDocument,
+                                documentIntakeError = swarmUi.agentDocumentError,
                                 mapReducePlan = activeMapReducePlan,
                                 onAttachDocuments = {
-                                    if (!isSwarmRunning && !isExtractingAgentDocument) {
-                                        agentDocumentError = null
+                                    if (!isSwarmRunning && !swarmUi.isExtractingAgentDocument) {
+                                        swarmUi.agentDocumentError = null
                                         agentDocumentPicker.launch(arrayOf("*/*"))
                                     }
                                 },
                                 onRemoveAttachedDocument = { docId ->
                                     if (!isSwarmRunning) {
-                                        agentAttachedDocuments = agentAttachedDocuments.filterNot { it.id == docId }
-                                        agentDocumentError = null
+                                        swarmUi.agentAttachedDocuments = swarmUi.agentAttachedDocuments.filterNot { it.id == docId }
+                                        swarmUi.agentDocumentError = null
                                     }
                                 },
                                 onClearAttachedDocuments = {
                                     if (!isSwarmRunning) {
-                                        agentAttachedDocuments = emptyList<SwarmExtractedDocument>()
-                                        agentDocumentError = null
+                                        swarmUi.agentAttachedDocuments = emptyList<SwarmExtractedDocument>()
+                                        swarmUi.agentDocumentError = null
                                     }
                                 },
-                                onDismissDocumentError = { agentDocumentError = null },
+                                onDismissDocumentError = { swarmUi.agentDocumentError = null },
                                 onLaunchOrStopSwarm = {
                                     if (isSwarmRunning) {
                                         generationOwner.stopSwarmRun()
-                                    } else if (canLaunchSwarmNow && swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true) && !isExtractingAgentDocument &&
-                                        (draft.isNotBlank() || agentAttachedDocuments.isNotEmpty())
+                                    } else if (canLaunchSwarmNow && swarmUi.swarmReadyKeysCount > 0 && (swarmUi.swarmReadiness?.isLaunchable ?: true) && !swarmUi.isExtractingAgentDocument &&
+                                        (draft.isNotBlank() || swarmUi.agentAttachedDocuments.isNotEmpty())
                                     ) {
                                         val rawDraft = draft.trim()
-                                        val docsSnapshot = agentAttachedDocuments
+                                        val docsSnapshot = swarmUi.agentAttachedDocuments
                                         val isMapReduceLaunch = docsSnapshot.isNotEmpty()
-                                        val launchConfig = if (isMapReduceLaunch) swarmConfig.copy(recipe = SwarmRecipe.MAP_REDUCE) else swarmConfig
+                                        val launchConfig = if (isMapReduceLaunch) swarmUi.swarmConfig.copy(recipe = SwarmRecipe.MAP_REDUCE) else swarmUi.swarmConfig
                                         val queryForEngine = if (isMapReduceLaunch) rawDraft.ifBlank { MAP_REDUCE_DEFAULT_QUERY } else rawDraft
                                         val docLabel = formatAgentDocumentSummaryLabel(docsSnapshot)
                                         val persistedUser = if (isMapReduceLaunch) {
@@ -4734,11 +4734,11 @@ fun MyAiApp(
                                         } else rawDraft
                                         draft = ""
                                         if (isMapReduceLaunch) {
-                                            agentAttachedDocuments = emptyList<SwarmExtractedDocument>()
-                                            agentDocumentError = null
+                                            swarmUi.agentAttachedDocuments = emptyList<SwarmExtractedDocument>()
+                                            swarmUi.agentDocumentError = null
                                         }
                                         val recentTurns = messages.takeLast(6).map { it.role to it.content }
-                                        swarmReadiness?.locallyExhaustedWarning?.takeIf { it.isNotBlank() }?.let {
+                                        swarmUi.swarmReadiness?.locallyExhaustedWarning?.takeIf { it.isNotBlank() }?.let {
                                             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
                                         }
                                         generationOwner.startSwarmRun(
@@ -4747,17 +4747,17 @@ fun MyAiApp(
                                             activeChatModelId = selectedModelId, recentChatTurns = recentTurns,
                                             chatSystemInstruction = currentModelSettings?.systemInstruction.orEmpty(),
                                             chatSafetySettings = currentModelSettings?.safetySettings.orEmpty(),
-                                            customAgentSafetySettings = customAgentSafetySettings,
+                                            customAgentSafetySettings = swarmUi.customAgentSafetySettings,
                                             persistedUserContent = persistedUser,
-                                            customSquad = if (!isMapReduceLaunch && swarmConfig.recipe == SwarmRecipe.CUSTOM_SQUAD) activeCustomSquad else null,
+                                            customSquad = if (!isMapReduceLaunch && swarmUi.swarmConfig.recipe == SwarmRecipe.CUSTOM_SQUAD) swarmUi.activeCustomSquad else null,
                                             attachedDocuments = docsSnapshot,
                                             onConversationCreated = { newId -> selectedConversationId = newId },
                                             onBackgroundServiceStart = { startSwarmBackgroundServiceSafely(context, appContext) }
                                         )
-                                    } else if (canLaunchSwarmNow && (swarmReadyKeysCount <= 0 || swarmReadiness?.isLaunchable == false) &&
-                                        (draft.isNotBlank() || agentAttachedDocuments.isNotEmpty())
+                                    } else if (canLaunchSwarmNow && (swarmUi.swarmReadyKeysCount <= 0 || swarmUi.swarmReadiness?.isLaunchable == false) &&
+                                        (draft.isNotBlank() || swarmUi.agentAttachedDocuments.isNotEmpty())
                                     ) {
-                                        Toast.makeText(context, swarmReadiness?.blockingReason ?: "No ready API keys available for Agent Swarm.", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(context, swarmUi.swarmReadiness?.blockingReason ?: "No ready API keys available for Agent Swarm.", Toast.LENGTH_LONG).show()
                                     }
                                 },
                             ),
@@ -4832,56 +4832,56 @@ fun MyAiApp(
             }
         )
     }
-    if (showCustomSquadsSheet) {
+    if (swarmUi.showCustomSquadsSheet) {
         CustomSquadsSheet(
-            squads = customSquads,
-            selectedSquadId = activeCustomSquad.id,
-            isCustomSquadRecipeActive = swarmConfig.recipe == SwarmRecipe.CUSTOM_SQUAD,
-            isBusy = isMutatingCustomSquad,
+            squads = swarmUi.customSquads,
+            selectedSquadId = swarmUi.activeCustomSquad.id,
+            isCustomSquadRecipeActive = swarmUi.swarmConfig.recipe == SwarmRecipe.CUSTOM_SQUAD,
+            isBusy = swarmUi.isMutatingCustomSquad,
             onSelectSquad = { squad ->
-                updateSwarmConfig(swarmConfig.copy(recipe = SwarmRecipe.CUSTOM_SQUAD, selectedCustomSquadId = squad.id))
-                showCustomSquadsSheet = false
+                updateSwarmConfig(swarmUi.swarmConfig.copy(recipe = SwarmRecipe.CUSTOM_SQUAD, selectedCustomSquadId = squad.id))
+                swarmUi.showCustomSquadsSheet = false
             },
             onCreateNewSquad = {
-                showCustomSquadsSheet = false
-                editingCustomSquad = null
-                showCustomSquadEditor = true
+                swarmUi.showCustomSquadsSheet = false
+                swarmUi.editingCustomSquad = null
+                swarmUi.showCustomSquadEditor = true
             },
             onEditSquad = { squad ->
-                showCustomSquadsSheet = false
-                editingCustomSquad = squad
-                showCustomSquadEditor = true
+                swarmUi.showCustomSquadsSheet = false
+                swarmUi.editingCustomSquad = squad
+                swarmUi.showCustomSquadEditor = true
             },
             onCloneSquad = { squad ->
-                if (!isMutatingCustomSquad) {
+                if (!swarmUi.isMutatingCustomSquad) {
                     val draft = customSquadStore.createCloneDraft(squad)
-                    showCustomSquadsSheet = false
-                    editingCustomSquad = draft
-                    showCustomSquadEditor = true
+                    swarmUi.showCustomSquadsSheet = false
+                    swarmUi.editingCustomSquad = draft
+                    swarmUi.showCustomSquadEditor = true
                 }
             },
             onDeleteSquad = { squad ->
-                if (!isMutatingCustomSquad) {
-                    isMutatingCustomSquad = true
+                if (!swarmUi.isMutatingCustomSquad) {
+                    swarmUi.isMutatingCustomSquad = true
                     scope.launch {
                         try {
                             val refreshed = withContext(Dispatchers.IO) {
                                 customSquadStore.deleteUserSquad(squad.id)
                                 customSquadStore.loadAllSquads()
                             }
-                            customSquads = refreshed
-                            if (swarmConfig.selectedCustomSquadId == squad.id) {
-                                updateSwarmConfig(swarmConfig.copy(selectedCustomSquadId = refreshed.firstOrNull()?.id))
+                            swarmUi.customSquads = refreshed
+                            if (swarmUi.swarmConfig.selectedCustomSquadId == squad.id) {
+                                updateSwarmConfig(swarmUi.swarmConfig.copy(selectedCustomSquadId = refreshed.firstOrNull()?.id))
                             }
                         } catch (error: Exception) {
                             Toast.makeText(context, error.message ?: "Unable to delete squad.", Toast.LENGTH_LONG).show()
                         } finally {
-                            isMutatingCustomSquad = false
+                            swarmUi.isMutatingCustomSquad = false
                         }
                     }
                 }
             },
-            onDismiss = { showCustomSquadsSheet = false }
+            onDismiss = { swarmUi.showCustomSquadsSheet = false }
         )
     }
     if (showCustomSquadEditor) {
