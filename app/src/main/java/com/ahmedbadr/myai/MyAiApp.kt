@@ -178,6 +178,7 @@ import com.ahmedbadr.myai.swarm.SwarmRunTrace
 import com.ahmedbadr.myai.swarm.SwarmSettingsSheet
 import com.ahmedbadr.myai.swarm.SwarmForegroundService
 import com.ahmedbadr.myai.swarm.SwarmBackgroundRunBridge
+import com.ahmedbadr.myai.swarm.shouldKeepSwarmScreenAwake
 import com.ahmedbadr.myai.swarm.SwarmLiveRadarCard
 import com.ahmedbadr.myai.swarm.SwarmPartialFindingsBanner
 import com.ahmedbadr.myai.swarm.SwarmTraceViewerSheet
