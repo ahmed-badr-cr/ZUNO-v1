@@ -10,6 +10,9 @@ import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.FilterInputStream
+import java.io.InputStream
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
 
@@ -19,6 +22,10 @@ internal const val MAX_AGENT_TOTAL_BYTES = 35L * 1024L * 1024L
 internal const val MAX_EXTRACTED_CHARS_PER_DOC = 1_200_000
 internal const val MAX_TOTAL_EXTRACTED_CHARS = 1_800_000
 internal const val MAX_ZIP_ENTRIES = 120
+internal const val MAX_ZIP_SCANNED_ENTRIES = 2_000
+internal const val MAX_ZIP_EXTRACTED_FILES = 160
+internal const val MAX_OFFICE_ZIP_ENTRIES = 1_500
+internal const val MAX_PDF_PAGES = 500
 internal const val MAX_ZIP_UNCOMPRESSED_BYTES = 8L * 1024L * 1024L
 
 internal enum class AgentDocumentKind(val badge: String) {
@@ -28,7 +35,8 @@ internal data class SwarmDocumentSection(val label: String, val text: String)
 internal data class SwarmExtractedDocument(
     val id: String, val displayName: String, val kind: AgentDocumentKind, val sizeBytes: Long,
     val sections: List<SwarmDocumentSection>, val totalChars: Int, val estimatedTokens: Int,
-    val pageCount: Int? = null, val wasTruncated: Boolean = false, val warningNote: String? = null
+    val pageCount: Int? = null, val wasTruncated: Boolean = false, val warningNote: String? = null,
+    val sourceUri: String? = null
 )
 
 internal fun classifyAgentDocumentKind(displayName: String, mimeType: String?): AgentDocumentKind? {
@@ -132,10 +140,22 @@ private fun sectionsFromText(text: String, linesPerSection: Int, lineLabels: Boo
 
 private fun makeExtracted(
     id: String, name: String, kind: AgentDocumentKind, size: Long, sections: List<SwarmDocumentSection>,
-    truncated: Boolean = false, pageCount: Int? = null, warning: String? = null
+    truncated: Boolean = false, pageCount: Int? = null, warning: String? = null,
+    sourceUri: String? = null
 ): SwarmExtractedDocument {
     val text = sections.joinToString("\n") { it.text }
-    return SwarmExtractedDocument(id, name, kind, size, sections, text.length, estimateGeminiTextTokens(text), pageCount, truncated, warning)
+    return SwarmExtractedDocument(id, name, kind, size, sections, text.length, estimateGeminiTextTokens(text), pageCount, truncated, warning, sourceUri)
+}
+
+private fun containsBinaryContent(text: String): Boolean {
+    if (text.contains('\u0000')) return true
+    val sampleLen = minOf(text.length, 4_096)
+    var controlCount = 0
+    for (index in 0 until sampleLen) {
+        val c = text[index]
+        if (c.code < 32 && c != '\n' && c != '\r' && c != '\t' && c != '\u000C') controlCount++
+    }
+    return sampleLen >= 32 && controlCount * 10 > sampleLen
 }
 
 internal fun extractPlainTextDocument(
@@ -143,10 +163,15 @@ internal fun extractPlainTextDocument(
     maxChars: Int = MAX_EXTRACTED_CHARS_PER_DOC
 ): SwarmExtractedDocument {
     val decoded = decodeTextWithBomDetection(bytes)
+    require(!containsBinaryContent(decoded)) { "The selected file appears to be binary rather than readable text." }
     require(decoded.isNotBlank()) { "The selected file contains no readable text." }
     val capped = decoded.take(maxChars.coerceAtLeast(0))
     require(capped.isNotBlank()) { "The selected file contains no readable text within the extraction limit." }
-    return makeExtracted(id, displayName, kind, bytes.size.toLong(), sectionsFromText(capped, 160, true), capped.length < decoded.length)
+    return makeExtracted(
+        id, displayName, kind, bytes.size.toLong(), sectionsFromText(capped, 160, true),
+        truncated = capped.length < decoded.length,
+        warning = if (capped.length < decoded.length) "Text was capped at the per-document extraction limit." else null
+    )
 }
 
 private fun extractOfficeXml(
@@ -159,7 +184,7 @@ private fun extractOfficeXml(
         while (true) {
             val entry = zip.nextEntry ?: break
             entries++
-            require(entries <= MAX_ZIP_ENTRIES) { "The Office document contains too many archive entries." }
+            require(entries <= MAX_OFFICE_ZIP_ENTRIES) { "The Office document contains too many archive entries." }
             if (!entry.isDirectory && entry.name == wantedEntry) {
                 val data = readZipEntryBounded(zip, MAX_ZIP_UNCOMPRESSED_BYTES - uncompressed)
                 uncompressed += data.size
@@ -173,7 +198,11 @@ private fun extractOfficeXml(
     require(extracted.isNotBlank()) { "No readable document text was found in $name." }
     val capped = extracted.take(maxChars.coerceAtLeast(0))
     require(capped.isNotBlank()) { "No readable document text was found within the extraction limit." }
-    return makeExtracted(id, name, kind, bytes.size.toLong(), sectionsFromText(capped, 120, false), capped.length < extracted.length)
+    return makeExtracted(
+        id, name, kind, bytes.size.toLong(), sectionsFromText(capped, 120, false),
+        truncated = capped.length < extracted.length,
+        warning = if (capped.length < extracted.length) "Document text was capped at the per-document extraction limit." else null
+    )
 }
 
 internal fun extractDocxDocument(id: String, displayName: String, bytes: ByteArray, maxChars: Int = MAX_EXTRACTED_CHARS_PER_DOC): SwarmExtractedDocument =
@@ -192,7 +221,7 @@ internal fun extractPptxDocument(
         while (true) {
             val entry = zip.nextEntry ?: break
             entries++
-            require(entries <= MAX_ZIP_ENTRIES) { "The PowerPoint document contains too many archive entries." }
+            require(entries <= MAX_OFFICE_ZIP_ENTRIES) { "The PowerPoint document contains too many archive entries." }
             val name = entry.name
             if (!entry.isDirectory && name.startsWith("ppt/slides/slide") && name.endsWith(".xml")) {
                 val digits = name.removePrefix("ppt/slides/slide").removeSuffix(".xml")
@@ -219,7 +248,10 @@ internal fun extractPptxDocument(
         if (part.length < slideText.length) { truncated = true; break }
     }
     require(sections.isNotEmpty()) { "No readable slide text was found within the extraction limit." }
-    return makeExtracted(id, displayName, AgentDocumentKind.PPTX, bytes.size.toLong(), sections, truncated)
+    return makeExtracted(
+        id, displayName, AgentDocumentKind.PPTX, bytes.size.toLong(), sections, truncated,
+        warning = if (truncated) "Presentation text was capped at the per-document extraction limit." else null
+    )
 }
 
 internal fun extractZipCodeArchive(
@@ -229,13 +261,19 @@ internal fun extractZipCodeArchive(
     val binaryExtensions = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "pdf", "mp3", "wav", "mp4", "mov", "class", "jar", "so", "dll", "exe", "bin", "zip", "7z", "gz")
     var uncompressed = 0L
     var totalChars = 0
-    var entries = 0
+    var scannedEntries = 0
+    var extractedFiles = 0
     var truncated = false
+    var truncationReason: String? = null
     ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
         while (true) {
             val entry = zip.nextEntry ?: break
-            entries++
-            if (entries > MAX_ZIP_ENTRIES) { truncated = true; break }
+            scannedEntries++
+            if (scannedEntries > MAX_ZIP_SCANNED_ENTRIES) {
+                truncated = true
+                truncationReason = "Archive scan stopped at the safety entry limit ($MAX_ZIP_SCANNED_ENTRIES entries)."
+                break
+            }
             val name = entry.name.replace('\\', '/')
             val lower = name.lowercase()
             val extension = name.substringAfterLast('.', "").lowercase()
@@ -246,27 +284,71 @@ internal fun extractZipCodeArchive(
                 zip.closeEntry()
                 continue
             }
+            if (extractedFiles >= MAX_ZIP_EXTRACTED_FILES) {
+                truncated = true
+                truncationReason = "Archive extraction was capped at $MAX_ZIP_EXTRACTED_FILES text/code files."
+                zip.closeEntry()
+                break
+            }
             val data = readZipEntryBounded(zip, MAX_ZIP_UNCOMPRESSED_BYTES - uncompressed)
             uncompressed += data.size
             val decoded = decodeTextWithBomDetection(data)
-            if (decoded.contains('\u0000')) { zip.closeEntry(); continue }
+            if (containsBinaryContent(decoded)) { zip.closeEntry(); continue }
             val remaining = maxChars.coerceAtLeast(0) - totalChars
-            if (remaining <= 0) { truncated = true; break }
+            if (remaining <= 0) {
+                truncated = true
+                truncationReason = truncationReason ?: "Archive text was capped at the per-document extraction limit."
+                zip.closeEntry()
+                break
+            }
             val part = decoded.take(remaining)
-            if (part.isNotBlank()) { sections += SwarmDocumentSection(name, part); totalChars += part.length }
-            if (part.length < decoded.length) truncated = true
+            if (part.isNotBlank()) {
+                sections += SwarmDocumentSection(name, part)
+                totalChars += part.length
+                extractedFiles++
+            }
+            if (part.length < decoded.length) {
+                truncated = true
+                truncationReason = truncationReason ?: "Archive text was capped at the per-document extraction limit."
+            }
             zip.closeEntry()
             if (truncated) break
         }
     }
     require(sections.isNotEmpty()) { "No readable text or source-code files were found inside $displayName." }
-    return makeExtracted(id, displayName, AgentDocumentKind.ZIP, bytes.size.toLong(), sections, truncated)
+    return makeExtracted(
+        id, displayName, AgentDocumentKind.ZIP, bytes.size.toLong(), sections, truncated,
+        warning = if (truncated) truncationReason else null
+    )
 }
 
 internal fun formatAgentDocumentSummaryLabel(documents: List<SwarmExtractedDocument>): String? = when (documents.size) {
     0 -> null
     1 -> documents.first().displayName
     else -> "${documents.first().displayName} +${documents.size - 1} files"
+}
+
+internal class BoundedCountingInputStream(input: InputStream, private val maxBytes: Long) : FilterInputStream(input) {
+    var bytesRead: Long = 0L
+        private set
+
+    override fun read(): Int {
+        val count = super.read()
+        if (count >= 0) {
+            bytesRead += 1L
+            require(bytesRead <= maxBytes) { "Each document must be 20 MB or smaller." }
+        }
+        return count
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        val count = super.read(b, off, len)
+        if (count > 0) {
+            bytesRead += count.toLong()
+            require(bytesRead <= maxBytes) { "Each document must be 20 MB or smaller." }
+        }
+        return count
+    }
 }
 
 internal object AgentDocumentIntake {
@@ -276,7 +358,7 @@ internal object AgentDocumentIntake {
         if (pdfBoxInitialized.compareAndSet(false, true)) PDFBoxResourceLoader.init(context.applicationContext)
     }
 
-    fun extractFromUri(context: Context, uri: Uri): SwarmExtractedDocument {
+    fun extractFromUri(context: Context, uri: Uri, checkCancelled: () -> Unit = {}): SwarmExtractedDocument {
         var displayName = "document"
         var reportedSize = -1L
         context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -290,19 +372,27 @@ internal object AgentDocumentIntake {
         val kind = classifyAgentDocumentKind(displayName, context.contentResolver.getType(uri))
             ?: throw IllegalArgumentException("Unsupported document type: $displayName")
         require(reportedSize < 0L || reportedSize <= MAX_AGENT_FILE_BYTES) { "Each document must be 20 MB or smaller." }
-        val id = uri.toString().hashCode().toUInt().toString(16)
+        val id = UUID.randomUUID().toString()
+        val sourceUri = uri.toString()
         if (kind == AgentDocumentKind.PDF) {
             ensurePdfBoxInitialized(context)
             val input = context.contentResolver.openInputStream(uri)
                 ?: throw IllegalArgumentException("The selected PDF could not be opened.")
             input.use { stream ->
+                val bounded = BoundedCountingInputStream(stream, MAX_AGENT_FILE_BYTES)
                 try {
-                    PDDocument.load(stream).use { doc ->
+                    PDDocument.load(bounded).use { doc ->
                         val sections = mutableListOf<SwarmDocumentSection>()
                         var chars = 0
                         var truncated = false
-                        for (page in 1..doc.numberOfPages) {
-                            val pageText = PDFTextStripper().apply { startPage = page; endPage = page; sortByPosition = true }.getText(doc).trim()
+                        var hitPageCap = doc.numberOfPages > MAX_PDF_PAGES
+                        val pagesToScan = doc.numberOfPages.coerceAtMost(MAX_PDF_PAGES)
+                        val stripper = PDFTextStripper().apply { sortByPosition = true }
+                        for (page in 1..pagesToScan) {
+                            checkCancelled()
+                            stripper.startPage = page
+                            stripper.endPage = page
+                            val pageText = stripper.getText(doc).trim()
                             if (pageText.isBlank()) continue
                             val remaining = MAX_EXTRACTED_CHARS_PER_DOC - chars
                             if (remaining <= 0) { truncated = true; break }
@@ -311,9 +401,18 @@ internal object AgentDocumentIntake {
                             chars += part.length
                             if (part.length < pageText.length) { truncated = true; break }
                         }
+                        if (!truncated && hitPageCap) truncated = true
                         require(sections.isNotEmpty()) { "This PDF contains no selectable text layer (it appears to be scanned images)." }
-                        return makeExtracted(id, displayName, kind, reportedSize.coerceAtLeast(0L), sections, truncated, doc.numberOfPages,
-                            if (truncated) "PDF text was capped at the per-document extraction limit." else null)
+                        val actualSizeBytes = if (reportedSize >= 0L) reportedSize else bounded.bytesRead
+                        val warning = when {
+                            chars >= MAX_EXTRACTED_CHARS_PER_DOC && truncated -> "PDF text was capped at the per-document extraction limit."
+                            hitPageCap && truncated -> "PDF page scanning was capped at $MAX_PDF_PAGES pages."
+                            else -> null
+                        }
+                        return makeExtracted(
+                            id, displayName, kind, actualSizeBytes, sections, truncated, doc.numberOfPages,
+                            warning, sourceUri
+                        )
                     }
                 } catch (_: InvalidPasswordException) {
                     throw IllegalArgumentException("This PDF is password-protected and cannot be read.")
@@ -327,6 +426,7 @@ internal object AgentDocumentIntake {
             val buffer = ByteArray(8192)
             var total = 0L
             while (true) {
+                checkCancelled()
                 val count = stream.read(buffer)
                 if (count < 0) break
                 total += count
@@ -342,6 +442,6 @@ internal object AgentDocumentIntake {
             AgentDocumentKind.ZIP -> extractZipCodeArchive(id, displayName, bytes)
             AgentDocumentKind.CODE, AgentDocumentKind.TEXT -> extractPlainTextDocument(id, displayName, kind, bytes)
             AgentDocumentKind.PDF -> error("PDF intake must use the isolated PDFBox path.")
-        }
+        }.copy(sourceUri = sourceUri)
     }
 }

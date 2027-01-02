@@ -15,7 +15,8 @@ internal data class SwarmMapReduceChunk(
 internal data class SwarmMapReducePlan(
     val chunks: List<SwarmMapReduceChunk>, val reduceFanIn: Int, val estimatedMapCalls: Int,
     val estimatedReduceCalls: Int, val estimatedTotalCalls: Int, val plannedConcurrency: Int,
-    val wasBudgetTruncated: Boolean, val coveredChars: Int, val totalInputChars: Int
+    val wasBudgetTruncated: Boolean, val coveredChars: Int, val totalInputChars: Int,
+    val anyExtractionTruncated: Boolean = false
 )
 
 internal fun computeMapReduceConcurrency(readyKeyCount: Int, taskCount: Int, manualCap: Int? = null): Int {
@@ -29,6 +30,18 @@ internal fun computeTargetChunkTokens(preset: SwarmPreset): Int = when (preset) 
     SwarmPreset.GOD_MODE -> 10_000
     SwarmPreset.BALANCED -> 14_000
     SwarmPreset.TURBO -> 18_000
+}
+
+internal data class MapChunkTokenLimits(val targetTokens: Int, val hardCapTokens: Int)
+internal fun computeEffectiveMapChunkTokenLimits(preset: SwarmPreset, workerTokensPerMinute: Int? = null): MapChunkTokenLimits {
+    val baseTarget = computeTargetChunkTokens(preset)
+    val baseHardCap = MAP_REDUCE_SAFE_CHUNK_TOKENS_HARD_CAP
+    if (workerTokensPerMinute == null || workerTokensPerMinute <= 0) return MapChunkTokenLimits(baseTarget, baseHardCap)
+    val tpmTargetCap = ((workerTokensPerMinute.toLong() * 55L) / 100L).toInt().coerceAtLeast(1_024)
+    val tpmHardCap = ((workerTokensPerMinute.toLong() * 65L) / 100L).toInt().coerceAtLeast(1_536)
+    val effectiveTarget = baseTarget.coerceAtMost(tpmTargetCap)
+    val effectiveHardCap = baseHardCap.coerceAtMost(tpmHardCap).coerceAtLeast(effectiveTarget)
+    return MapChunkTokenLimits(effectiveTarget, effectiveHardCap)
 }
 
 internal fun computeTreeReduceCallCount(mapChunkCount: Int, fanIn: Int): Int {
@@ -66,7 +79,9 @@ internal fun groupForTreeReduce(items: List<String>, fanIn: Int): List<List<Stri
     }
 }
 
-private data class LabeledDocumentBlock(val label: String, val text: String)
+internal data class MapReduceChunkingResult(val chunks: List<SwarmMapReduceChunk>, val wasBudgetTruncated: Boolean, val coveredRawChars: Int, val totalRawChars: Int)
+
+private data class LabeledDocumentBlock(val label: String, val text: String, val headerLength: Int, val rawLength: Int)
 
 private fun formatPackedChunkLabel(labels: List<String>): String {
     if (labels.isEmpty()) return "Document"
@@ -97,19 +112,21 @@ private fun chooseChunkBoundary(text: String, start: Int, proposedEnd: Int): Int
     return proposedEnd.coerceAtLeast(start + 1)
 }
 
-internal fun buildMapReduceChunks(
+internal fun buildMapReduceChunksWithMetrics(
     documents: List<SwarmExtractedDocument>,
     targetChunkTokens: Int,
     maxChunks: Int,
     overlapChars: Int = MAP_REDUCE_DEFAULT_OVERLAP_CHARS,
     hardMaxChunkTokens: Int = MAP_REDUCE_SAFE_CHUNK_TOKENS_HARD_CAP
-): Pair<List<SwarmMapReduceChunk>, Boolean> {
+): MapReduceChunkingResult {
     val blocks = documents.flatMap { doc ->
         doc.sections.filter { it.text.isNotBlank() }.map { section ->
-            LabeledDocumentBlock("${doc.displayName} · ${section.label}", "=== ${doc.displayName} · ${section.label} ===\n${section.text}")
+            val header = "=== ${doc.displayName} ·${section.label} ===\n"
+            LabeledDocumentBlock("${doc.displayName} · ${section.label}", header + section.text, header.length, section.text.length)
         }
     }
-    if (blocks.isEmpty() || maxChunks <= 0) return emptyList<SwarmMapReduceChunk>() to (blocks.isNotEmpty())
+    val totalRawChars = blocks.sumOf { it.rawLength }
+    if (blocks.isEmpty() || maxChunks <= 0) return MapReduceChunkingResult(emptyList(), blocks.isNotEmpty(), 0, totalRawChars)
     val totalText = blocks.sumOf { it.text.length }
     val totalTokens = estimateGeminiTextTokens(blocks.joinToString("\n") { it.text })
     val safeTarget = targetChunkTokens.coerceAtLeast(1)
@@ -126,6 +143,7 @@ internal fun buildMapReduceChunks(
     var previousTail = ""
     var truncated = false
     var covered = 0
+    var coveredRawChars = 0
 
     fun flushCurrentChunk() {
         if (currentChunkText.isEmpty()) return
@@ -154,6 +172,7 @@ internal fun buildMapReduceChunks(
             currentChunkText.append(block.text)
             currentChunkLabels += block.label
             covered += block.text.length
+            coveredRawChars += block.rawLength
         } else {
             if (currentChunkText.isNotEmpty() &&
                 chunkCharLimit - currentChunkText.length - 2 < (chunkCharLimit / 4).coerceAtLeast(512)
@@ -186,6 +205,9 @@ internal fun buildMapReduceChunks(
                 currentChunkText.append(overlapPrefix).append(part)
                 if (currentChunkLabels.lastOrNull() != block.label) currentChunkLabels += block.label
                 covered += part.length
+                val rawStart = maxOf(offset, block.headerLength)
+                val rawEnd = maxOf(end, block.headerLength)
+                if (rawEnd > rawStart) coveredRawChars += (rawEnd - rawStart)
                 previousTail = part.takeLast(overlapChars.coerceAtLeast(0))
                 if (end <= offset) break
                 offset = end
@@ -200,7 +222,16 @@ internal fun buildMapReduceChunks(
     if (currentChunkText.isNotEmpty()) flushCurrentChunk()
     val indexed = chunks.mapIndexed { index, chunk -> chunk.copy(index = index + 1, totalChunks = chunks.size) }
     if (covered < totalText) truncated = true
-    return indexed to truncated
+    return MapReduceChunkingResult(indexed, truncated, coveredRawChars.coerceIn(0, totalRawChars), totalRawChars)
+}
+
+internal fun buildMapReduceChunks(
+    documents: List<SwarmExtractedDocument>, targetChunkTokens: Int, maxChunks: Int,
+    overlapChars: Int = MAP_REDUCE_DEFAULT_OVERLAP_CHARS,
+    hardMaxChunkTokens: Int = MAP_REDUCE_SAFE_CHUNK_TOKENS_HARD_CAP
+): Pair<List<SwarmMapReduceChunk>, Boolean> {
+    val result = buildMapReduceChunksWithMetrics(documents, targetChunkTokens, maxChunks, overlapChars, hardMaxChunkTokens)
+    return result.chunks to result.wasBudgetTruncated
 }
 
 internal fun planMapReduceExecution(
@@ -208,19 +239,22 @@ internal fun planMapReduceExecution(
     preset: SwarmPreset,
     readyKeyCount: Int,
     maxCallsPerRun: Int,
-    manualConcurrencyCap: Int? = null
+    manualConcurrencyCap: Int? = null,
+    workerTokensPerMinute: Int? = null
 ): SwarmMapReducePlan {
     val fanIn = computeMapReduceFanIn(preset)
-    if (documents.isEmpty()) return SwarmMapReducePlan(emptyList(), fanIn, 0, 0, 0, 0, false, 0, 0)
+    val anyExtractionTruncated = documents.any { it.wasTruncated }
+    if (documents.isEmpty()) return SwarmMapReducePlan(emptyList(), fanIn, 0, 0, 0, 0, false, 0, 0, false)
     val maxChunks = computeMaxMapChunksForBudget(maxCallsPerRun, fanIn)
-    val (chunks, truncated) = buildMapReduceChunks(documents, computeTargetChunkTokens(preset), maxChunks)
-    val reduceCalls = computeTreeReduceCallCount(chunks.size, fanIn)
-    val mapCalls = chunks.size
-    val totalCalls = mapCalls + reduceCalls + if (chunks.isEmpty()) 0 else 1
+    val tokenLimits = computeEffectiveMapChunkTokenLimits(preset, workerTokensPerMinute)
+    val chunking = buildMapReduceChunksWithMetrics(documents, tokenLimits.targetTokens, maxChunks, hardMaxChunkTokens = tokenLimits.hardCapTokens)
+    val reduceCalls = computeTreeReduceCallCount(chunking.chunks.size, fanIn)
+    val mapCalls = chunking.chunks.size
+    val totalCalls = mapCalls + reduceCalls + if (chunking.chunks.isEmpty()) 0 else 1
     return SwarmMapReducePlan(
-        chunks, fanIn, mapCalls, reduceCalls, totalCalls,
-        computeMapReduceConcurrency(readyKeyCount, chunks.size, manualConcurrencyCap),
-        truncated, chunks.sumOf { it.content.length }, documents.sumOf { doc -> doc.sections.sumOf { it.text.length } }
+        chunking.chunks, fanIn, mapCalls, reduceCalls, totalCalls,
+        computeMapReduceConcurrency(readyKeyCount, chunking.chunks.size, manualConcurrencyCap),
+        chunking.wasBudgetTruncated, chunking.coveredRawChars, chunking.totalRawChars, anyExtractionTruncated
     )
 }
 
@@ -254,6 +288,19 @@ internal fun buildTreeReducePrompt(
     append("Return a concise, structured synthesis suitable as input to the next reduce level.")
 }
 
+internal fun capMapReduceJudgeFindings(findings: List<Pair<String, String>>, safeInputTokens: Int = MAP_REDUCE_JUDGE_SAFE_INPUT_TOKENS, minSummaryCharsPerItem: Int = 64): List<Pair<String, String>> {
+    if (findings.isEmpty()) return emptyList()
+    val totalCharBudget = (safeInputTokens.coerceAtLeast(1_000).toLong() * 2L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    val currentChars = findings.sumOf { it.first.length + it.second.length }
+    if (currentChars <= totalCharBudget) return findings
+    val safeMinSummary = minSummaryCharsPerItem.coerceAtLeast(16)
+    val perItemBudget = totalCharBudget / findings.size.coerceAtLeast(1)
+    return findings.map { (label, summary) ->
+        val summaryBudget = (perItemBudget - label.length).coerceAtLeast(safeMinSummary)
+        label to if (summary.length > summaryBudget) summary.take(summaryBudget) else summary
+    }
+}
+
 internal fun buildMapReduceJudgePrompt(
     userQuery: String,
     documentSummaryLabel: String,
@@ -261,7 +308,9 @@ internal fun buildMapReduceJudgePrompt(
     wasBudgetTruncated: Boolean,
     totalChunks: Int,
     completedChunks: Int,
-    customStyleInstruction: String = ""
+    customStyleInstruction: String = "",
+    anyExtractionTruncated: Boolean = false,
+    contextBrief: String = ""
 ): String = buildString {
     appendLine("You are the final judge for a parallel document Map-Reduce analysis.")
     appendLine("Produce a rigorous, coherent answer grounded exclusively in the provided findings. No web search and no unsupported external claims.")
@@ -270,8 +319,9 @@ internal fun buildMapReduceJudgePrompt(
     appendLine("User request: ${userQuery.ifBlank { MAP_REDUCE_DEFAULT_QUERY }}")
     appendLine("Coverage: $completedChunks of $totalChunks map chunks completed.")
     if (wasBudgetTruncated) appendLine("IMPORTANT: The input was truncated by the call budget. Clearly disclose incomplete coverage and do not imply the entire document set was analyzed.")
-    if (customStyleInstruction.isNotBlank()) appendLine("Style instruction (apply only to presentation, never to facts): $customStyleInstruction")
-    reducedFindings.forEachIndexed { index, item ->
+    if (anyExtractionTruncated) appendLine("IMPORTANT: One or more attached documents were truncated during offline extraction (file, page, or character limit). Clearly disclose incomplete document coverage and do not imply the entire original document set was analyzed.")
+    if (contextBrief.isNotBlank()) { appendLine(); appendLine("CONTEXT:"); appendLine(contextBrief.trim()) }
+    capMapReduceJudgeFindings(reducedFindings).forEachIndexed { index, item ->
         appendLine()
         appendLine("Source: ${item.first}")
         appendLine(item.second)

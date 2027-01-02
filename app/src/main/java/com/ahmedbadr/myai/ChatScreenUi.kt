@@ -966,7 +966,8 @@ internal fun ChatComposer(
                                 }
                                 swarmUiState.mapReducePlan?.let { plan ->
                                     val planSummary = "${plan.chunks.size} chunks · ~${plan.estimatedTotalCalls} calls · ${plan.plannedConcurrency}x" +
-                                        if (plan.wasBudgetTruncated) " · capped" else ""
+                                        (if (plan.anyExtractionTruncated) " · trimmed" else "") +
+                                        (if (plan.wasBudgetTruncated) " · capped" else "")
                                     Text(planSummary, modifier = Modifier.weight(1f),
                                         style = MaterialTheme.typography.labelSmall.tabularNums(),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
@@ -1000,6 +1001,15 @@ internal fun ChatComposer(
                                                 ?: formatContextMeterTokens(doc.estimatedTokens)
                                             Text(docEstimate, style = MaterialTheme.typography.labelSmall.tabularNums(),
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                            if (doc.wasTruncated) {
+                                                Text(
+                                                    "trimmed",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = ZunoDesignTokens.StatusWarning,
+                                                    maxLines = 1
+                                                )
+                                            }
                                             IconButton(modifier = Modifier.minimumInteractiveComponentSize().size(30.dp),
                                                 enabled = !swarmUiState.isSwarmRunning,
                                                 onClick = { swarmUiState.onRemoveAttachedDocument(doc.id) }) {
@@ -1010,6 +1020,20 @@ internal fun ChatComposer(
                                         }
                                     }
                                 }
+                            }
+                            val truncationWarning = swarmUiState.attachedDocuments.firstNotNullOfOrNull {
+                                it.warningNote?.takeIf(String::isNotBlank)
+                            } ?: if (swarmUiState.attachedDocuments.any { it.wasTruncated }) {
+                                "Some document content was trimmed to stay within safe extraction limits."
+                            } else null
+                            if (truncationWarning != null) {
+                                Text(
+                                    truncationWarning,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ZunoDesignTokens.StatusWarning,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }

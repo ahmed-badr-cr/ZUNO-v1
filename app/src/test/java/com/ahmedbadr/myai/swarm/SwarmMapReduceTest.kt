@@ -18,8 +18,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.zip.ZipEntry
@@ -228,6 +230,194 @@ class SwarmMapReduceTest {
         }
     }
 
+    @Test
+    fun boundedCountingInputStreamEnforcesByteCapAndTracksBytesRead() {
+        val accepted = BoundedCountingInputStream(ByteArrayInputStream(ByteArray(12)), maxBytes = 16L)
+        while (accepted.read() >= 0) Unit
+        assertEquals(12L, accepted.bytesRead)
+
+        val rejected = BoundedCountingInputStream(ByteArrayInputStream(ByteArray(16)), maxBytes = 8L)
+        assertThrows(IllegalArgumentException::class.java) {
+            while (rejected.read() >= 0) Unit
+        }
+        assertTrue(rejected.bytesRead > 8L)
+    }
+
+    @Test
+    fun zipSeparatesScannedFromExtractedOfficeAllowsOver120EntriesAndPlainTextRejectsBinary() {
+        val archiveEntries = (1..135).map { ".git/obj_$it" to "meta" } + listOf(
+            "src/A.kt" to "class A",
+            "src/B.kt" to "class B",
+            "src/C.kt" to "class C"
+        )
+        val archive = extractZipCodeArchive("z1", "repo.zip", zipBytes(*archiveEntries.toTypedArray()))
+        assertEquals(3, archive.sections.size)
+        assertFalse(archive.wasTruncated)
+
+        val officeEntries = (1..135).map { "ppt/media/img_$it.png" to "img" } + listOf(
+            "ppt/slides/slide1.xml" to "<p:sld><a:t>Executive Summary Slide</a:t></p:sld>"
+        )
+        val presentation = extractPptxDocument("p1", "deck.pptx", zipBytes(*officeEntries.toTypedArray()))
+        assertTrue(presentation.sections.single().text.contains("Executive Summary Slide"))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            extractPlainTextDocument("b1", "fake.txt", AgentDocumentKind.TEXT, byteArrayOf(0x41, 0x00, 0x42, 0x43))
+        }
+    }
+
+    @Test
+    fun mapReducePolicyTracksExactCoveredCharsClampsLowTpmWorkersAndReusesPrecomputedPlan() {
+        val sections = (1..8).map { index ->
+            SwarmDocumentSection("Section $index", ("Raw passage $index with details and overlap context. ").repeat(2_000))
+        }
+        val source = sections.sumOf { it.text.length }
+        val large = SwarmExtractedDocument(
+            id = "large", displayName = "large.txt", kind = AgentDocumentKind.TEXT,
+            sizeBytes = source.toLong(), sections = sections, totalChars = source,
+            estimatedTokens = source / 4, wasTruncated = true
+        )
+        val plan = planMapReduceExecution(
+            documents = listOf(large), preset = SwarmPreset.BALANCED, readyKeyCount = 4, maxCallsPerRun = 12
+        )
+        assertTrue(plan.anyExtractionTruncated)
+        assertTrue(plan.coveredChars > 0 && plan.coveredChars <= plan.totalInputChars)
+
+        val low = computeEffectiveMapChunkTokenLimits(SwarmPreset.TURBO, workerTokensPerMinute = 16_000)
+        assertTrue(low.targetTokens < computeTargetChunkTokens(SwarmPreset.TURBO))
+        assertTrue(low.targetTokens <= 8_800)
+        assertTrue(low.hardCapTokens <= 10_400)
+        val high = computeEffectiveMapChunkTokenLimits(SwarmPreset.TURBO, workerTokensPerMinute = 250_000)
+        assertEquals(computeTargetChunkTokens(SwarmPreset.TURBO), high.targetTokens)
+        assertEquals(MAP_REDUCE_SAFE_CHUNK_TOKENS_HARD_CAP, high.hardCapTokens)
+
+        val precomputed = plan.copy()
+        val estimate = estimatePreFlightSwarm(
+            recipe = SwarmRecipe.MAP_REDUCE, readyKeyCount = 4, preset = SwarmPreset.BALANCED,
+            manualConcurrencyCap = null, maxCallsPerRun = 12, attachedDocuments = emptyList(),
+            precomputedMapReducePlan = precomputed
+        )
+        assertEquals(precomputed.estimatedTotalCalls.coerceAtLeast(2), estimate.estimatedCalls)
+        assertEquals(precomputed.plannedConcurrency.coerceAtLeast(1), estimate.maxParallelLanes)
+        assertEquals(precomputed.chunks.size.coerceAtLeast(1), estimate.plannedAngles)
+    }
+
+    @Test
+    fun capMapReduceJudgeFindingsProtectsMinimumSummaryAndJudgePromptAvoidsDuplicateStyle() {
+        val findings = listOf(
+            "L".repeat(150) to "A".repeat(40_000),
+            "Second source" to "B".repeat(40_000)
+        )
+        val capped = capMapReduceJudgeFindings(findings, safeInputTokens = 30_000)
+        assertTrue(capped.all { it.second.length >= 64 })
+        assertTrue(capped.sumOf { it.first.length + it.second.length } <= 60_000)
+
+        val prompt = buildMapReduceJudgePrompt(
+            userQuery = "Summarize risks", documentSummaryLabel = "spec.pdf",
+            reducedFindings = listOf("Chunk 1" to "Finding"), wasBudgetTruncated = false,
+            totalChunks = 1, completedChunks = 1, customStyleInstruction = "SHOULD_NOT_BE_INLINED",
+            anyExtractionTruncated = true, contextBrief = "Prior chat note"
+        )
+        assertFalse(prompt.contains("SHOULD_NOT_BE_INLINED"))
+        assertTrue(prompt.contains("truncated during offline extraction"))
+        assertTrue(prompt.contains("CONTEXT:"))
+        assertTrue(prompt.contains("Prior chat note"))
+    }
+
+    @Test
+    fun mapReducePreservesFailedReduceGroupChildrenDisclosesExtractionTruncationAndGatesChatContext() = runBlocking {
+        val sections = (1..6).map { index ->
+            SwarmDocumentSection("Section $index", ("Evidence section $index. ").repeat(700))
+        }
+        val rawChars = sections.sumOf { it.text.length }
+        val large = SwarmExtractedDocument(
+            id = "large", displayName = "large.txt", kind = AgentDocumentKind.TEXT,
+            sizeBytes = rawChars.toLong(), sections = sections, totalChars = rawChars,
+            estimatedTokens = rawChars / 4, wasTruncated = true
+        )
+        val gateway = MapReduceGateway()
+        gateway.generateBehavior = { call ->
+            when {
+                call.prompt.contains("Passage 1 of") -> GeminiGenerateDetailedResult("MAP_FINDING_CHUNK_1", finishReason = "STOP", totalTokens = 10)
+                call.prompt.contains("Passage 2 of") -> GeminiGenerateDetailedResult("MAP_FINDING_CHUNK_2", finishReason = "STOP", totalTokens = 10)
+                call.prompt.contains("Passage 3 of") -> GeminiGenerateDetailedResult("MAP_FINDING_CHUNK_3", finishReason = "STOP", totalTokens = 10)
+                call.prompt.contains("Passage 4 of") -> GeminiGenerateDetailedResult("MAP_FINDING_CHUNK_4", finishReason = "STOP", totalTokens = 10)
+                call.prompt.contains("Passage 5 of") -> GeminiGenerateDetailedResult("MAP_FINDING_CHUNK_5", finishReason = "STOP", totalTokens = 10)
+                call.prompt.contains("Passage 6 of") -> GeminiGenerateDetailedResult("MAP_FINDING_CHUNK_6", finishReason = "STOP", totalTokens = 10)
+                call.prompt.startsWith("You are an intermediate TREE REDUCE worker at level 1 (group 1 of") ->
+                    throw IllegalStateException("Simulated group 1 reduce failure")
+                call.prompt.startsWith("You are an intermediate TREE REDUCE worker") ->
+                    GeminiGenerateDetailedResult("REDUCED_OTHER_GROUP_OK", finishReason = "STOP", totalTokens = 10)
+                else -> GeminiGenerateDetailedResult("MAP_FINDING_OTHER", finishReason = "STOP", totalTokens = 10)
+            }
+        }
+        val storeDir = java.io.File(System.getProperty("java.io.tmpdir"), "swarm-map-reduce-failure-${System.nanoTime()}")
+        try {
+            val request = SwarmRunRequest(
+                runId = "map-failure", conversationId = "map-failure-conv", query = "Review compliance",
+                config = SwarmConfig(
+                    recipe = SwarmRecipe.MAP_REDUCE, preset = SwarmPreset.GOD_MODE,
+                    workerModelOverrideId = "gemini-3.5-flash-lite", judgeModelOverrideId = "gemini-3.8-flash",
+                    maxCallsPerRun = 9, judgeStyleMode = SwarmJudgeStyleMode.CUSTOM_AGENT,
+                    customJudgeInstruction = "STRICT_BULLETS_STYLE", includeRecentChatContext = true
+                ),
+                accounts = testAccounts(8), preferredAccountId = null, activeChatModelId = "gemini-3.8-flash",
+                availableModels = listOf(
+                    ModelCapabilityRegistry.require("gemini-3.5-flash-lite").toSwarmModelDescriptor(),
+                    ModelCapabilityRegistry.require("gemini-3.8-flash").toSwarmModelDescriptor()
+                ),
+                attachedDocuments = listOf(large),
+                recentChatTurns = listOf("user" to "Focus on compliance deadlines")
+            )
+            val outcome = ZunoSwarmEngine(
+                pool = SmartApiPool(MapReduceTestPoolStore()), gateway = gateway,
+                blackBoxStore = SwarmBlackBoxStore(storeDir), clock = { 1_700_000_000_000L },
+                staggerDelayMillis = 0L, networkRetryDelayMillis = 0L, leaseWaitRetryDelayMillis = 0L,
+                ioDispatcher = Dispatchers.Default
+            ).execute(request)
+            assertTrue("Expected partial synthesis after one reduce group fails", outcome.partialSynthesis)
+            val judgePrompt = gateway.streamPrompts.single()
+            assertTrue("Judge prompt should preserve failed-group child MAP_FINDING_CHUNK_1", judgePrompt.contains("MAP_FINDING_CHUNK_1"))
+            assertTrue("Judge prompt should include the successfully reduced sibling group", judgePrompt.contains("REDUCED_OTHER_GROUP_OK"))
+            assertTrue("Judge prompt should disclose offline extraction truncation", judgePrompt.contains("truncated during offline extraction"))
+            assertTrue("Judge prompt should include the recent-chat context section", judgePrompt.contains("CONTEXT:"))
+            assertTrue("Judge prompt should include the supplied recent-chat turn", judgePrompt.contains("Focus on compliance deadlines"))
+            assertFalse("Custom judge instruction should not leak into the judge prompt body", judgePrompt.contains("STRICT_BULLETS_STYLE"))
+            assertTrue("Custom judge instruction should be wired through the judge system instruction", gateway.streamSettings.single().systemInstruction.contains("STRICT_BULLETS_STYLE"))
+        } finally {
+            storeDir.deleteRecursively()
+        }
+
+        val gateway2 = MapReduceGateway()
+        val small = document("small.txt", "One compact source passage.")
+        val request2 = SwarmRunRequest(
+            runId = "map-no-context", conversationId = "map-no-context-conv", query = "Summarize",
+            config = SwarmConfig(
+                recipe = SwarmRecipe.MAP_REDUCE, preset = SwarmPreset.BALANCED,
+                workerModelOverrideId = "gemini-3.5-flash-lite", judgeModelOverrideId = "gemini-3.8-flash",
+                maxCallsPerRun = 12, includeRecentChatContext = false
+            ),
+            accounts = testAccounts(4), preferredAccountId = null, activeChatModelId = "gemini-3.8-flash",
+            availableModels = listOf(
+                ModelCapabilityRegistry.require("gemini-3.5-flash-lite").toSwarmModelDescriptor(),
+                ModelCapabilityRegistry.require("gemini-3.8-flash").toSwarmModelDescriptor()
+            ),
+            attachedDocuments = listOf(small),
+            recentChatTurns = listOf("user" to "SECRET_EXCLUDED_CONTEXT")
+        )
+        val storeDir2 = java.io.File(System.getProperty("java.io.tmpdir"), "swarm-map-reduce-no-context-${System.nanoTime()}")
+        try {
+            ZunoSwarmEngine(
+                pool = SmartApiPool(MapReduceTestPoolStore()), gateway = gateway2,
+                blackBoxStore = SwarmBlackBoxStore(storeDir2), clock = { 1_700_000_000_000L },
+                staggerDelayMillis = 0L, networkRetryDelayMillis = 0L, leaseWaitRetryDelayMillis = 0L,
+                ioDispatcher = Dispatchers.Default
+            ).execute(request2)
+            assertFalse(gateway2.streamPrompts.single().contains("SECRET_EXCLUDED_CONTEXT"))
+        } finally {
+            storeDir2.deleteRecursively()
+        }
+    }
+
     private fun document(name: String, text: String) = SwarmExtractedDocument(
         id = name, displayName = name, kind = AgentDocumentKind.TEXT, sizeBytes = text.length.toLong(),
         sections = listOf(SwarmDocumentSection("Text", text)), totalChars = text.length,
@@ -267,6 +457,9 @@ private class MapReduceTestPoolStore : PoolKeyValueStore {
 private class MapReduceGateway : SwarmRuntimeGateway {
     val calls = CopyOnWriteArrayList<MapReduceCall>()
     val streamFlags = CopyOnWriteArrayList<ChatFeatureFlags>()
+    val streamPrompts = CopyOnWriteArrayList<String>()
+    val streamSettings = CopyOnWriteArrayList<ModelGenerationSettings>()
+    @Volatile var generateBehavior: ((MapReduceCall) -> GeminiGenerateDetailedResult?) = { null }
     override suspend fun readApiKey(accountId: String): ByteArray {
         val n = accountId.substringAfterLast("-").toInt()
         return ByteArray(32) { if (it == 0) n.toByte() else (it + 1).toByte() }
@@ -280,7 +473,14 @@ private class MapReduceGateway : SwarmRuntimeGateway {
         onRequestAccepted: (() -> Unit)?, onTokenUsage: ((Int) -> Unit)?,
         featureFlags: ChatFeatureFlags, responseMimeType: String?
     ): GeminiGenerateDetailedResult {
-        calls += MapReduceCall(featureFlags, turns.single().text)
+        val call = MapReduceCall(featureFlags, turns.single().text)
+        calls += call
+        val custom = generateBehavior(call)
+        if (custom != null) {
+            onRequestAccepted?.invoke()
+            onTokenUsage?.invoke(custom.totalTokens ?: 10)
+            return custom
+        }
         onRequestAccepted?.invoke()
         onTokenUsage?.invoke(10)
         return GeminiGenerateDetailedResult("Structured finding from passage", finishReason = "STOP", totalTokens = 10)
@@ -290,6 +490,8 @@ private class MapReduceGateway : SwarmRuntimeGateway {
         onRequestAccepted: (() -> Unit)?, featureFlags: ChatFeatureFlags
     ): Flow<GeminiStreamEvent> {
         streamFlags += featureFlags
+        streamPrompts += turns.single().text
+        streamSettings += settings
         return flow {
             onRequestAccepted?.invoke()
             emit(GeminiStreamEvent(text = "Final Map-Reduce answer"))
