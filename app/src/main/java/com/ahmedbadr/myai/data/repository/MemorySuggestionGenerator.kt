@@ -3,7 +3,36 @@ package com.ahmedbadr.myai.data.repository
 import com.ahmedbadr.myai.gemini.GeminiGenerateContentClient
 import com.ahmedbadr.myai.gemini.GeminiTurn
 import com.ahmedbadr.myai.gemini.ModelCapabilityRegistry
+import com.ahmedbadr.myai.gemini.ModelGenerationSettings
 import org.json.JSONArray
+
+internal fun resolveMemorySuggestionModelId(preferredModelId: String?, activeChatModelId: String): String =
+    preferredModelId?.takeIf { it.isNotBlank() && ModelCapabilityRegistry.find(it) != null }
+        ?: activeChatModelId
+
+internal fun buildMemorySuggestionSettings(modelId: String): ModelGenerationSettings {
+    val capability = ModelCapabilityRegistry.require(modelId)
+    val base = ModelCapabilityRegistry.defaultSettings(modelId)
+    val thinkingLevel = if (capability.supportsThinking) {
+        when {
+            "minimal" in capability.thinkingLevels -> "minimal"
+            "low" in capability.thinkingLevels -> "low"
+            else -> capability.thinkingLevels.first()
+        }
+    } else {
+        base.thinkingLevel
+    }
+    val thinkingBudget = if (capability.supportsThinkingBudget && !capability.supportsThinking) {
+        capability.thinkingBudgetMin?.takeIf { it > 0 } ?: 0
+    } else {
+        base.thinkingBudget
+    }
+    return base.copy(
+        thinkingLevel = thinkingLevel,
+        thinkingBudget = thinkingBudget,
+        maxOutputTokens = 1024.coerceAtMost(capability.maxOutputTokens)
+    )
+}
 
 class MemorySuggestionGenerator(
     private val client: GeminiGenerateContentClient = GeminiGenerateContentClient()
@@ -33,7 +62,7 @@ class MemorySuggestionGenerator(
             modelId = modelId,
             apiKey = apiKey,
             turns = listOf(GeminiTurn("user", prompt)),
-            settings = ModelCapabilityRegistry.defaultSettings(modelId).copy(maxOutputTokens = 512),
+            settings = buildMemorySuggestionSettings(modelId),
             onRequestAccepted = onRequestAccepted,
             onTokenUsage = onTokenUsage
         )
