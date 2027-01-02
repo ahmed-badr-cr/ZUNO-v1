@@ -4204,18 +4204,18 @@ fun MyAiApp(
                                                         it.id != persistedForBanner.userMessageId
                                                     }.takeLast(6).map { it.role to it.content }
                                                     val squadForRetry = persistedForBanner.customSquadId?.let { id ->
-                                                        customSquads.firstOrNull { it.id == id }
+                                                        swarmUi.customSquads.firstOrNull { it.id == id }
                                                     }
                                                     generationOwner.retrySwarmFromPersistedRecord(
                                                         record = persistedForBanner,
-                                                        baseConfig = swarmConfig,
+                                                        baseConfig = swarmUi.swarmConfig,
                                                         accounts = accounts,
                                                         preferredAccountId = selectedAccountId,
                                                         activeChatModelId = selectedModelId,
                                                         recentChatTurns = recentTurns,
                                                         chatSystemInstruction = currentModelSettings?.systemInstruction.orEmpty(),
                                                         chatSafetySettings = currentModelSettings?.safetySettings.orEmpty(),
-                                                        customAgentSafetySettings = customAgentSafetySettings,
+                                                        swarmUi.customAgentSafetySettings = swarmUi.customAgentSafetySettings,
                                                         customSquad = squadForRetry,
                                                         onBackgroundServiceStart = { startSwarmBackgroundServiceSafely(context, appContext) }
                                                     )
@@ -4229,9 +4229,9 @@ fun MyAiApp(
                                             onSavePartial = { generationOwner.savePendingSwarmPartial() },
                                             onDismiss = { generationOwner.dismissSwarmPartial() },
                                             onRetrySwarm = retryAction,
-                                            retryEnabled = swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true) && !isSending && !isSwarmRunning,
-                                            retryDisabledHint = if (swarmReadyKeysCount <= 0 || swarmReadiness?.isLaunchable == false) {
-                                                swarmReadiness?.blockingReason ?: "Add or enable a ready Gemini API key to retry in Agent Swarm."
+                                            retryEnabled = swarmUi.swarmReadyKeysCount > 0 && (swarmUi.swarmReadiness?.isLaunchable ?: true) && !isSending && !isSwarmRunning,
+                                            retryDisabledHint = if (swarmUi.swarmReadyKeysCount <= 0 || swarmUi.swarmReadiness?.isLaunchable == false) {
+                                                swarmUi.swarmReadiness?.blockingReason ?: "Add or enable a ready Gemini API key to retry in Agent Swarm."
                                             } else null
                                         )
                                     }
@@ -4297,14 +4297,14 @@ fun MyAiApp(
                                 showSavePartial = !isSwarmRetryForConversation &&
                                     streamingText.isNotBlank() && !partialSaved,
                                 onSavePartial = { generationOwner.savePartialResponse() },
-                                retryEnabled = if (isSwarmRetryForConversation) (swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true)) else true,
+                                retryEnabled = if (isSwarmRetryForConversation) (swarmUi.swarmReadyKeysCount > 0 && (swarmUi.swarmReadiness?.isLaunchable ?: true)) else true,
                                 retryText = if (isSwarmRetryForConversation) "Retry Swarm" else "Retry",
-                                disabledHint = if (isSwarmRetryForConversation && (swarmReadyKeysCount <= 0 || swarmReadiness?.isLaunchable == false)) {
-                                    swarmReadiness?.blockingReason ?: "Add or enable a ready Gemini API key to retry in Agent Swarm."
+                                disabledHint = if (isSwarmRetryForConversation && (swarmUi.swarmReadyKeysCount <= 0 || swarmUi.swarmReadiness?.isLaunchable == false)) {
+                                    swarmUi.swarmReadiness?.blockingReason ?: "Add or enable a ready Gemini API key to retry in Agent Swarm."
                                 } else null,
                                 onRetry = {
                                     if (isSwarmRetryForConversation) {
-                                        if (swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true)) {
+                                        if (swarmUi.swarmReadyKeysCount > 0 && (swarmUi.swarmReadiness?.isLaunchable ?: true)) {
                                             generationOwner.retryFailedSwarmRun(
                                                 accountsOverride = accounts,
                                                 preferredAccountIdOverride = selectedAccountId,
