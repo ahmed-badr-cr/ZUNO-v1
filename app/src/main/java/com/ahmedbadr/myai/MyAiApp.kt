@@ -4351,7 +4351,7 @@ fun MyAiApp(
                         ZunoAnimatedBannerSlot(visible = ttsError != null) {
                             ttsError?.let { ZunoStatusBanner(message = it, tone = ZunoBannerTone.ERROR, onDismiss = { ttsError = null }) }
                         }
-                        if (!isSending && !isSwarmRunning && retryContext != null &&
+                        if (!isSending && !isPreparingSend && !isSwarmRunning && retryContext != null &&
                             retryContext?.conversationId == selectedConversationId &&
                             (generationErrorText != null || errorText != null)
                         ) {
@@ -4376,7 +4376,16 @@ fun MyAiApp(
                                             )
                                         }
                                     } else {
-                                        retryContext?.let { startStreaming(it, retry = true) }
+                                        retryContext?.let { existing ->
+                                            val refreshed = existing.copy(
+                                                accountId = selectedAccountId ?: existing.accountId,
+                                                modelId = selectedModelId,
+                                                settings = currentModelSettings ?: ModelCapabilityRegistry.defaultSettings(selectedModelId),
+                                                featureFlags = effectiveFeatureFlags
+                                            )
+                                            retryContext = refreshed
+                                            startStreaming(refreshed, retry = true)
+                                        }
                                     }
                                 }
                             )
@@ -4613,7 +4622,7 @@ fun MyAiApp(
                             onAudioToText = { composerToolsExpanded = false; audioPicker.launch(arrayOf("audio/*")) },
                             draft = draft,
                             onDraftChange = { draft = it },
-                            canEditText = !isSending && !isTranscribing && liveVoiceSession == null && !isLiveVoiceConnecting,
+                            canEditText = !isSending && !isPreparingSend && !isTranscribing && liveVoiceSession == null && !isLiveVoiceConnecting,
                             canSend = if (isSending) true else if (isSwarmRunning) false else {
                                 val allStagedDocumentsSupported = selectedDocuments.all {
                                     GeminiDocumentAttachmentStore.isSupportedByCapability(it, selectedCapability)
