@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.StateFlow
 import java.io.IOException
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -154,6 +155,50 @@ private fun formatLaneAccountLabel(account: ApiAccountEntity): String {
 
 internal class SwarmPlanCancelledException : CancellationException("Swarm plan cancelled by user")
 
+internal data class SwarmPreflightReadiness(
+    val workerReadyKeysCount: Int,
+    val judgeReadyKeysCount: Int,
+    val judgeModelId: String,
+    val judgeDisplayName: String,
+    val locallyExhaustedWarning: String? = null
+) {
+    val isLaunchable: Boolean
+        get() = workerReadyKeysCount > 0 && judgeReadyKeysCount > 0
+
+    val blockingReason: String?
+        get() = when {
+            workerReadyKeysCount <= 0 -> "No ready API keys available for Agent Swarm."
+            judgeReadyKeysCount <= 0 ->
+                "No ready API keys for Judge ($judgeDisplayName) — change Judge model, switch Preset, or reset cooldowns."
+            else -> null
+        }
+}
+
+internal fun computeLeaseWaitDelayMillis(baseDelayMillis: Long, attempt: Int): Long {
+    if (baseDelayMillis <= 0L) return 0L
+    val multiplier = when {
+        attempt <= 1 -> 1L
+        attempt <= 3 -> 2L
+        attempt <= 7 -> 3L
+        else -> 4L
+    }
+    return (baseDelayMillis * multiplier).coerceAtMost(1_000L)
+}
+
+internal fun tryReserveHedgeCallSlot(
+    reservedCalls: AtomicInteger,
+    maxCalls: Int,
+    reserveTailForPendingPrimaryAndJudge: Int
+): Boolean {
+    val hedgeCap = maxCalls - reserveTailForPendingPrimaryAndJudge.coerceAtLeast(1)
+    if (hedgeCap <= 0) return false
+    while (true) {
+        val current = reservedCalls.get()
+        if (current >= hedgeCap) return false
+        if (reservedCalls.compareAndSet(current, current + 1)) return true
+    }
+}
+
 internal class ZunoSwarmEngine(
     private val pool: SmartApiPool,
     private val gateway: SwarmRuntimeGateway,
@@ -162,7 +207,7 @@ internal class ZunoSwarmEngine(
     private val staggerDelayMillis: Long = DEFAULT_STAGGER_DELAY_MILLIS,
     private val networkRetryDelayMillis: Long = 750L,
     private val leaseWaitRetryDelayMillis: Long = 200L,
-    private val maxLeaseWaitAttempts: Int = 8,
+    private val maxLeaseWaitAttempts: Int = 16,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val hedgeDelayOverrideMillis: Long? = null
 ) {
@@ -345,7 +390,8 @@ internal class ZunoSwarmEngine(
         request: SwarmRunRequest,
         modelId: String,
         laneId: String,
-        excludedAccountIds: Set<String>
+        excludedAccountIds: Set<String>,
+        leaseTtlMillis: Long = SmartApiPool.DEFAULT_LEASE_TTL_MILLIS
     ) = pool.acquireFairShareLease(
         accounts = request.accounts,
         modelId = modelId,
@@ -356,6 +402,7 @@ internal class ZunoSwarmEngine(
         excludedAccountIds = excludedAccountIds,
         reservePolicy = reservePolicy(request.config),
         reserveFraction = request.config.reserveFraction,
+        leaseTtlMillis = leaseTtlMillis,
         dailyLimit = ModelCapabilityRegistry.find(modelId)?.requestsPerDay,
         rpmLimit = ModelCapabilityRegistry.find(modelId)?.requestsPerMinute,
         tpmLimit = ModelCapabilityRegistry.find(modelId)?.tokensPerMinute
@@ -381,7 +428,8 @@ internal class ZunoSwarmEngine(
         request: SwarmRunRequest,
         modelId: String,
         laneId: String,
-        excludedAccountIds: Set<String>
+        excludedAccountIds: Set<String>,
+        minPrimarySpareAfterAcquire: Int = 1
     ): AcquiredApiKeyLease? = pool.acquireHedgeSpareLease(
         accounts = request.accounts,
         modelId = modelId,
@@ -391,6 +439,7 @@ internal class ZunoSwarmEngine(
         usageByAccountId = usageSnapshotFor(request.accounts, modelId),
         excludedAccountIds = excludedAccountIds,
         reserveFraction = request.config.reserveFraction,
+        minPrimarySpareAfterAcquire = minPrimarySpareAfterAcquire,
         dailyLimit = ModelCapabilityRegistry.find(modelId)?.requestsPerDay,
         rpmLimit = ModelCapabilityRegistry.find(modelId)?.requestsPerMinute,
         tpmLimit = ModelCapabilityRegistry.find(modelId)?.tokensPerMinute
@@ -413,7 +462,8 @@ internal class ZunoSwarmEngine(
         started: Long,
         settings: ModelGenerationSettings,
         effectiveFlags: ChatFeatureFlags,
-        responseMimeType: String?
+        responseMimeType: String?,
+        pendingPrimaryLanes: AtomicInteger? = null
     ): SwarmWorkerResult {
         val winning = coroutineScope {
             val winner = CompletableDeferred<HedgeAttemptOutcome>()
@@ -452,7 +502,7 @@ internal class ZunoSwarmEngine(
                         if (acquired == null) {
                             if (pool.activeLeaseCount(model.id) > 0 && leaseWaits < maxLeaseWaitAttempts) {
                                 leaseWaits++
-                                delay(leaseWaitRetryDelayMillis)
+                                delay(computeLeaseWaitDelayMillis(leaseWaitRetryDelayMillis, leaseWaits))
                                 continue@leaseLoop
                             }
                             synchronized(raceLock) {
@@ -624,10 +674,11 @@ internal class ZunoSwarmEngine(
                     hedgeStarted = true
                 }
                 try {
-                    if (!tryReserveCallSlot(
-                            reservedCalls,
-                            request.config.maxCallsPerRun,
-                            reserveTailForJudge = 1
+                    val pendingPrimaries = pendingPrimaryLanes?.get()?.coerceAtLeast(0) ?: 0
+                    if (!tryReserveHedgeCallSlot(
+                            reservedCalls = reservedCalls,
+                            maxCalls = request.config.maxCallsPerRun,
+                            reserveTailForPendingPrimaryAndJudge = 1 + pendingPrimaries
                         )
                     ) return@launch
 
@@ -779,7 +830,9 @@ internal class ZunoSwarmEngine(
         featureFlags: ChatFeatureFlags,
         effectiveSafetySettings: List<ModelSafetySetting>,
         chatSystemInstruction: String,
-        temperatureOverride: Double? = null
+        temperatureOverride: Double? = null,
+        pendingPrimaryLanes: AtomicInteger? = null,
+        onPrimarySlotAccounted: (() -> Unit)? = null
     ): SwarmWorkerResult {
         val started = clock()
         var lane = SwarmLaneTrace(
@@ -792,9 +845,11 @@ internal class ZunoSwarmEngine(
             if (!tryReserveCallSlot(reservedCalls, request.config.maxCallsPerRun, reserveTailForJudge = 1)) {
                 lane = lane.copy(status = SwarmLaneStatus.SKIPPED, errorNote = "Skipped: run call budget reached")
                 updateLane(lane)
+                onPrimarySlotAccounted?.invoke()
                 return SwarmWorkerResult(laneId, "", status = SwarmLaneStatus.SKIPPED)
             }
             reserved = true
+            onPrimarySlotAccounted?.invoke()
             lane = lane.copy(status = SwarmLaneStatus.RUNNING)
             updateLane(lane)
             val settings = buildSettingsForRole(role, model, request.config, effectiveSafetySettings, chatSystemInstruction, temperatureOverride)
@@ -815,7 +870,8 @@ internal class ZunoSwarmEngine(
                     started = started,
                     settings = settings,
                     effectiveFlags = effectiveFlags,
-                    responseMimeType = responseMimeType
+                    responseMimeType = responseMimeType,
+                    pendingPrimaryLanes = pendingPrimaryLanes
                 )
             }
             val excludedAccountIds = mutableSetOf<String>()
@@ -823,11 +879,14 @@ internal class ZunoSwarmEngine(
             var networkRetries = 0
             leaseLoop@ while (true) {
                 currentCoroutineContext().ensureActive()
-                val acquired = acquireLease(request, model.id, laneId, excludedAccountIds)
+                val acquired = acquireLease(
+                    request, model.id, laneId, excludedAccountIds,
+                    leaseTtlMillis = SmartApiPool.STREAMING_JUDGE_LEASE_TTL_MILLIS
+                )
                 if (acquired == null) {
                     if (pool.activeLeaseCount(model.id) > 0 && leaseWaits < maxLeaseWaitAttempts) {
                         leaseWaits++
-                        delay(leaseWaitRetryDelayMillis)
+                        delay(computeLeaseWaitDelayMillis(leaseWaitRetryDelayMillis, leaseWaits))
                         continue@leaseLoop
                     }
                     lane = lane.copy(
@@ -972,6 +1031,7 @@ internal class ZunoSwarmEngine(
         chatSystemInstruction: String
     ): List<SwarmWorkerResult> {
         val parentRunJob = currentCoroutineContext().job
+        val pendingPrimaryLanes = AtomicInteger(tasks.count { it.id !in skippedLaneIds })
         val semaphore = Semaphore(concurrency.coerceAtLeast(1))
         tasks.forEach { task ->
             val initialStatus = if (task.id in skippedLaneIds) SwarmLaneStatus.SKIPPED else SwarmLaneStatus.QUEUED
@@ -982,6 +1042,13 @@ internal class ZunoSwarmEngine(
             tasks.mapIndexed { index, task ->
                 async {
                     val laneId = task.id
+                    val primaryAccounted = AtomicBoolean(false)
+                    fun markPrimaryAccounted() {
+                        if (primaryAccounted.compareAndSet(false, true)) {
+                            pendingPrimaryLanes.decrementAndGet()
+                        }
+                    }
+                    if (laneId in skippedLaneIds) primaryAccounted.set(true)
                     var laneResult: SwarmWorkerResult? = null
                     val workerJob = launch(start = CoroutineStart.LAZY) {
                         if (concurrency > 1 && staggerDelayMillis > 0L && index > 0) {
@@ -993,7 +1060,9 @@ internal class ZunoSwarmEngine(
                                     request, laneId, waveIndex, role, task.title, model,
                                     task.prompt, wantJson, featureFlags(task),
                                     effectiveSafetySettings, chatSystemInstruction,
-                                    temperatureOverride(task)
+                                    temperatureOverride(task),
+                                    pendingPrimaryLanes = pendingPrimaryLanes,
+                                    onPrimarySlotAccounted = ::markPrimaryAccounted
                                 )
                             }
                         }
@@ -1007,6 +1076,7 @@ internal class ZunoSwarmEngine(
                     try {
                         workerJob.join()
                     } finally {
+                        markPrimaryAccounted()
                         activeLaneJobs.remove(laneId)
                     }
                     if (!parentRunJob.isActive) {
@@ -1065,7 +1135,7 @@ internal class ZunoSwarmEngine(
                 if (acquired == null) {
                     if (pool.activeLeaseCount(model.id) > 0 && leaseWaits < maxLeaseWaitAttempts) {
                         leaseWaits++
-                        delay(leaseWaitRetryDelayMillis)
+                        delay(computeLeaseWaitDelayMillis(leaseWaitRetryDelayMillis, leaseWaits))
                         continue@leaseLoop
                     }
                     throw IllegalStateException("No available API key for ${model.id}")
@@ -1186,7 +1256,7 @@ internal class ZunoSwarmEngine(
     internal suspend fun execute(
         request: SwarmRunRequest,
         onJudgeTextChunk: ((String) -> Unit)? = null
-    ): SwarmRunOutcome {
+    ): SwarmRunOutcome = withContext(ioDispatcher) {
         reservedCalls.set(0)
         acceptedCalls.set(0)
         totalTokens.set(0)
@@ -1238,6 +1308,34 @@ internal class ZunoSwarmEngine(
                 rpmLimit = ModelCapabilityRegistry.find(workerModel.id)?.requestsPerMinute,
                 tpmLimit = ModelCapabilityRegistry.find(workerModel.id)?.tokensPerMinute
             )
+            val judgeReadyKeysCount = if (judgeModel.id == workerModel.id) {
+                readyKeysCount
+            } else {
+                val judgeUsage = usageSnapshotFor(request.accounts, judgeModel.id)
+                pool.countReadyAccountsForSwarm(
+                    accounts = request.accounts,
+                    modelId = judgeModel.id,
+                    preferredAccountId = request.preferredAccountId,
+                    usageByAccountId = judgeUsage,
+                    reservePolicy = reservePolicy(request.config),
+                    reserveFraction = request.config.reserveFraction,
+                    dailyLimit = ModelCapabilityRegistry.find(judgeModel.id)?.requestsPerDay,
+                    rpmLimit = ModelCapabilityRegistry.find(judgeModel.id)?.requestsPerMinute,
+                    tpmLimit = ModelCapabilityRegistry.find(judgeModel.id)?.tokensPerMinute
+                )
+            }
+            val preflightReadiness = SwarmPreflightReadiness(
+                workerReadyKeysCount = readyKeysCount,
+                judgeReadyKeysCount = judgeReadyKeysCount,
+                judgeModelId = judgeModel.id,
+                judgeDisplayName = judgeModel.displayName
+            )
+            if (readyKeysCount > 0 && judgeReadyKeysCount <= 0 && pool.activeLeaseCount(judgeModel.id) == 0) {
+                throw IllegalStateException(
+                    preflightReadiness.blockingReason
+                        ?: "No ready API keys for Judge (${judgeModel.displayName}) — change Judge model, switch Preset, or reset cooldowns."
+                )
+            }
             val contextBrief = if (request.config.includeRecentChatContext) buildPlannerContextBrief(request.recentChatTurns) else ""
             val targetAngleCount = computeAutoAngleCount(
                 readyKeysCount, request.config.preset, request.config.maxCallsPerRun,
