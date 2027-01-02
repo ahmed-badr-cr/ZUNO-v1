@@ -32,11 +32,14 @@ import androidx.compose.material.icons.rounded.Balance
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -141,20 +144,14 @@ internal fun SwarmSettingsSheet(
     val judgeDisplayName = judgeDescriptor?.displayName
         ?: ModelCapabilityRegistry.find(resolved.judgeModelId)?.displayName
         ?: resolved.judgeModelId
-    val workerThinkingSupported = effectiveWorkerDescriptors.any {
-        it.thinkingLevels.isNotEmpty() || it.thinkingBudgetMin != null
-    }
-    val workerSupportsXHigh = effectiveWorkerDescriptors.any {
-        it.thinkingLevels.any { level -> level.equals("xhigh", true) } || it.thinkingBudgetMin != null
-    }
-    val judgeThinkingSupported = judgeDescriptor?.let {
-        it.thinkingLevels.isNotEmpty() || it.thinkingBudgetMin != null
-    } == true
-    val judgeSupportsXHigh = judgeDescriptor?.let {
-        it.thinkingLevels.any { level -> level.equals("xhigh", true) } || it.thinkingBudgetMin != null
-    } == true
+    val visibility = resolveSwarmSettingsVisibility(effectiveWorkerDescriptor, judgeDescriptor)
+    val workerVisibleThinkingTiers = resolveVisibleThinkingTiers(effectiveWorkerDescriptor)
+    val judgeVisibleThinkingTiers = resolveVisibleThinkingTiers(judgeDescriptor)
+    val effectiveWorkerThinkingTier = normalizeThinkingTierForModel(config.workerThinkingTier, effectiveWorkerDescriptor)
+    val effectiveJudgeThinkingTier = normalizeThinkingTierForModel(config.judgeThinkingTier, judgeDescriptor)
     val safetyMap = remember(customSafetySettings) { customSafetySettings.associate { it.category to it.threshold } }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showFineTuning by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -296,7 +293,17 @@ internal fun SwarmSettingsSheet(
                         selectedModelId = config.workerModelOverrideId.orEmpty(),
                         models = availableModels.map { it.id to it.displayName },
                         topOption = "" to "Auto (Workhorse)",
-                        onSelectModel = { onUpdateConfig(config.copy(workerModelOverrideId = it.takeIf(String::isNotBlank))) }
+                        onSelectModel = {
+                            val nextOverride = it.takeIf(String::isNotBlank)
+                            val nextResolved = resolveSwarmModels(config.copy(workerModelOverrideId = nextOverride), availableModels, activeChatModelId)
+                            val nextWorker = availableModels.firstOrNull { m -> m.id == nextResolved.nonSearchWorkerModelId }
+                            onUpdateConfig(config.copy(
+                                workerModelOverrideId = nextOverride,
+                                workerThinkingTier = normalizeThinkingTierForModel(config.workerThinkingTier, nextWorker),
+                                workerThinkingBudgetOverride = if (nextWorker?.supportsThinkingBudget == true && !nextWorker.supportsThinkingLevels) config.workerThinkingBudgetOverride else null,
+                                workerTemperatureOverride = if (nextWorker?.supportsSampling == true) config.workerTemperatureOverride else null
+                            ))
+                        }
                     )
                     if (config.workerModelOverrideId == null) {
                         Surface(
@@ -309,14 +316,30 @@ internal fun SwarmSettingsSheet(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    if (workerThinkingSupported) {
+                    if (visibility.showWorkerThinkingLevels) {
                         Text("Worker Thinking", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        ThinkingTierStrip(config.workerThinkingTier, workerSupportsXHigh) {
+                        ThinkingTierStrip(effectiveWorkerThinkingTier, workerVisibleThinkingTiers) {
                             onUpdateConfig(config.copy(workerThinkingTier = it))
                         }
-                    } else {
-                        Text("Thinking controls are not supported by this model.", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else if (visibility.showWorkerThinkingBudget) {
+                        Text("Worker Thinking Budget", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        SwarmPillStrip {
+                            resolveThinkingBudgetPresets(effectiveWorkerDescriptor).forEach { budget ->
+                                SwarmPill(budget.toString(), config.workerThinkingBudgetOverride == budget) {
+                                    onUpdateConfig(config.copy(workerThinkingBudgetOverride = budget))
+                                }
+                            }
+                        }
+                    }
+                    if (visibility.showWorkerSampling) {
+                        Text("Worker Temperature", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        SwarmPillStrip {
+                            listOf("Auto" to null, "Focused 0.2" to 0.2, "Balanced 0.45" to 0.45, "Creative 0.75" to 0.75, "Wild 1.0" to 1.0).forEach { (label, temp) ->
+                                val selected = (temp == null && config.workerTemperatureOverride == null) ||
+                                    (temp != null && config.workerTemperatureOverride != null && kotlin.math.abs(config.workerTemperatureOverride - temp) < 0.05)
+                                SwarmPill(label, selected) { onUpdateConfig(config.copy(workerTemperatureOverride = temp)) }
+                            }
+                        }
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = ZunoDesignTokens.HairlineDivider)
                     ZunoGroupedModelSettingDropdown(
@@ -324,7 +347,17 @@ internal fun SwarmSettingsSheet(
                         selectedModelId = config.judgeModelOverrideId.orEmpty(),
                         models = availableModels.map { it.id to it.displayName },
                         topOption = "" to "Auto (Preset)",
-                        onSelectModel = { onUpdateConfig(config.copy(judgeModelOverrideId = it.takeIf(String::isNotBlank))) }
+                        onSelectModel = {
+                            val nextOverride = it.takeIf(String::isNotBlank)
+                            val nextResolved = resolveSwarmModels(config.copy(judgeModelOverrideId = nextOverride), availableModels, activeChatModelId)
+                            val nextJudge = availableModels.firstOrNull { m -> m.id == nextResolved.judgeModelId }
+                            onUpdateConfig(config.copy(
+                                judgeModelOverrideId = nextOverride,
+                                judgeThinkingTier = normalizeThinkingTierForModel(config.judgeThinkingTier, nextJudge),
+                                judgeThinkingBudgetOverride = if (nextJudge?.supportsThinkingBudget == true && !nextJudge.supportsThinkingLevels) config.judgeThinkingBudgetOverride else null,
+                                judgeTemperatureOverride = if (nextJudge?.supportsSampling == true) config.judgeTemperatureOverride else null
+                            ))
+                        }
                     )
                     if (config.judgeModelOverrideId == null) {
                         Surface(
@@ -337,14 +370,30 @@ internal fun SwarmSettingsSheet(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    if (judgeThinkingSupported) {
+                    if (visibility.showJudgeThinkingLevels) {
                         Text("Judge Thinking", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        ThinkingTierStrip(config.judgeThinkingTier, judgeSupportsXHigh) {
+                        ThinkingTierStrip(effectiveJudgeThinkingTier, judgeVisibleThinkingTiers) {
                             onUpdateConfig(config.copy(judgeThinkingTier = it))
                         }
-                    } else {
-                        Text("Thinking controls are not supported by this model.", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else if (visibility.showJudgeThinkingBudget) {
+                        Text("Judge Thinking Budget", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        SwarmPillStrip {
+                            resolveThinkingBudgetPresets(judgeDescriptor).forEach { budget ->
+                                SwarmPill(budget.toString(), config.judgeThinkingBudgetOverride == budget) {
+                                    onUpdateConfig(config.copy(judgeThinkingBudgetOverride = budget))
+                                }
+                            }
+                        }
+                    }
+                    if (visibility.showJudgeSampling) {
+                        Text("Judge Temperature", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        SwarmPillStrip {
+                            listOf("Auto" to null, "Focused 0.2" to 0.2, "Balanced 0.45" to 0.45, "Creative 0.75" to 0.75, "Wild 1.0" to 1.0).forEach { (label, temp) ->
+                                val selected = (temp == null && config.judgeTemperatureOverride == null) ||
+                                    (temp != null && config.judgeTemperatureOverride != null && kotlin.math.abs(config.judgeTemperatureOverride - temp) < 0.05)
+                                SwarmPill(label, selected) { onUpdateConfig(config.copy(judgeTemperatureOverride = temp)) }
+                            }
+                        }
                     }
                 }
 
@@ -354,7 +403,7 @@ internal fun SwarmSettingsSheet(
                         SwarmPill("Auto", config.manualConcurrencyCap == null) {
                             onUpdateConfig(config.copy(manualConcurrencyCap = null))
                         }
-                        (1..6).forEach { count ->
+                        (1..MAX_MANUAL_CONCURRENCY_CAP).forEach { count ->
                             SwarmPill(count.toString(), config.manualConcurrencyCap == count) {
                                 onUpdateConfig(config.copy(manualConcurrencyCap = count))
                             }
@@ -362,7 +411,7 @@ internal fun SwarmSettingsSheet(
                     }
                     Text("Call Budget per Run", style = MaterialTheme.typography.labelMedium.tabularNums(), fontWeight = FontWeight.SemiBold)
                     SwarmPillStrip {
-                        listOf(6 to "Light (6)", 12 to "Standard (12)", 20 to "Beast (20)").forEach { (calls, label) ->
+                        listOf(6 to "Light (6)", 12 to "Standard (12)", 20 to "Beast (20)", 30 to "Ultra (30)").forEach { (calls, label) ->
                             SwarmPill(label, config.maxCallsPerRun == calls) {
                                 onUpdateConfig(config.copy(maxCallsPerRun = calls))
                             }
@@ -421,8 +470,102 @@ internal fun SwarmSettingsSheet(
                     }
                 }
 
+                val hasCustomFineTuning = config.workerOutputLengthTier != SwarmOutputLengthTier.AUTO ||
+                    config.judgeOutputLengthTier != SwarmOutputLengthTier.AUTO ||
+                    config.deepResearchAngleCountOverride != null ||
+                    !config.deepResearchVerificationEnabled ||
+                    config.bestOfNContestantCountOverride != null
                 SettingsSection(
-                    title = "Judge Output Style",
+                    title = "Output & Depth Fine-Tuning",
+                    icon = Icons.Rounded.Tune,
+                    subtitle = if (hasCustomFineTuning) "Custom overrides active" else "Auto defaults · tap to customize"
+                ) {
+                    Surface(
+                        onClick = { showFineTuning = !showFineTuning },
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = ZunoDesignTokens.PillShape,
+                        border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(if (showFineTuning) "Hide fine-tuning controls" else "Show fine-tuning controls",
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                            Icon(if (showFineTuning) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    AnimatedVisibility(visible = showFineTuning) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Worker Output Length", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            SwarmPillStrip {
+                                SwarmOutputLengthTier.values().forEach { tier ->
+                                    val label = when (tier) {
+                                        SwarmOutputLengthTier.AUTO -> "Auto"
+                                        SwarmOutputLengthTier.COMPACT -> "Compact"
+                                        SwarmOutputLengthTier.STANDARD -> "Standard"
+                                        SwarmOutputLengthTier.LONG -> "Long"
+                                        SwarmOutputLengthTier.MAX -> "Max"
+                                    }
+                                    SwarmPill(label, config.workerOutputLengthTier == tier) {
+                                        onUpdateConfig(config.copy(workerOutputLengthTier = tier))
+                                    }
+                                }
+                            }
+                            Text("Judge Output Length", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            SwarmPillStrip {
+                                SwarmOutputLengthTier.values().forEach { tier ->
+                                    val label = when (tier) {
+                                        SwarmOutputLengthTier.AUTO -> "Auto"
+                                        SwarmOutputLengthTier.COMPACT -> "Compact"
+                                        SwarmOutputLengthTier.STANDARD -> "Standard"
+                                        SwarmOutputLengthTier.LONG -> "Long"
+                                        SwarmOutputLengthTier.MAX -> "Max"
+                                    }
+                                    SwarmPill(label, config.judgeOutputLengthTier == tier) {
+                                        onUpdateConfig(config.copy(judgeOutputLengthTier = tier))
+                                    }
+                                }
+                            }
+                            Text("Deep Analysis Angles", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            SwarmPillStrip {
+                                SwarmPill("Auto", config.deepResearchAngleCountOverride == null) {
+                                    onUpdateConfig(config.copy(deepResearchAngleCountOverride = null))
+                                }
+                                (2..6).forEach { count ->
+                                    SwarmPill(count.toString(), config.deepResearchAngleCountOverride == count) {
+                                        onUpdateConfig(config.copy(deepResearchAngleCountOverride = count))
+                                    }
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("Gap Check & Follow-Up Verification", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text("Run a second verification pass when gaps are detected; turn off to save calls.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(checked = config.deepResearchVerificationEnabled,
+                                    onCheckedChange = { onUpdateConfig(config.copy(deepResearchVerificationEnabled = it)) })
+                            }
+                            Text("Best-of-N Solvers", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            SwarmPillStrip {
+                                SwarmPill("Auto", config.bestOfNContestantCountOverride == null) {
+                                    onUpdateConfig(config.copy(bestOfNContestantCountOverride = null))
+                                }
+                                (2..4).forEach { count ->
+                                    SwarmPill(count.toString(), config.bestOfNContestantCountOverride == count) {
+                                        onUpdateConfig(config.copy(bestOfNContestantCountOverride = count))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (visibility.showJudgeOutputStyle) {
+                    SettingsSection(
+                        title = "Judge Output Style",
                     icon = Icons.Rounded.EditNote,
                     subtitle = "Kitchen vs Dining Room · isolated workers, styled final judge"
                 ) {
@@ -442,20 +585,34 @@ internal fun SwarmSettingsSheet(
                     AnimatedVisibility(visible = config.judgeStyleMode == SwarmJudgeStyleMode.CUSTOM_AGENT) {
                         OutlinedTextField(
                             value = config.customJudgeInstruction,
-                            onValueChange = { onUpdateConfig(config.copy(customJudgeInstruction = it)) },
+                            onValueChange = { onUpdateConfig(config.copy(customJudgeInstruction = it.take(SWARM_MAX_CUSTOM_JUDGE_INSTRUCTION_CHARS))) },
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("Custom Judge Instruction") },
                             placeholder = { Text("e.g., Answer in concise Arabic bullet points with an executive summary first") },
                             textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
                             colors = zunoOutlinedTextFieldColors(),
+                            supportingText = {
+                                Text(
+                                    "${config.customJudgeInstruction.length} /$SWARM_MAX_CUSTOM_JUDGE_INSTRUCTION_CHARS",
+                                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                    color = if (config.customJudgeInstruction.length >= SWARM_MAX_CUSTOM_JUDGE_INSTRUCTION_CHARS) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
                             minLines = 3,
                             maxLines = 7,
                             shape = RoundedCornerShape(14.dp)
                         )
                     }
                 }
+                }
 
-                SettingsSection("Safety Settings", Icons.Rounded.Shield) {
+                if (visibility.showSafetySettings) {
+                    SettingsSection("Safety Settings", Icons.Rounded.Shield) {
+                        if (visibility.safetyScopeHint != null) {
+                            Text(visibility.safetyScopeHint, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     Text("Safety Mode", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     SwarmPillStrip {
                         SwarmPill("Match Chat Safety", config.safetyMode == SwarmSafetyMode.MATCH_CHAT) {
@@ -484,6 +641,7 @@ internal fun SwarmSettingsSheet(
                         }
                     }
                 }
+                }
 
                 SettingsSection("Workflow", Icons.Rounded.AltRoute) {
                     Row(
@@ -498,6 +656,20 @@ internal fun SwarmSettingsSheet(
                         }
                         Switch(checked = config.requirePlanApproval,
                             onCheckedChange = { onUpdateConfig(config.copy(requirePlanApproval = it)) })
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = ZunoDesignTokens.HairlineDivider)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("Include Recent Chat Context", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text("Share recent chat turns for continuity, or turn off for clean isolated runs.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = config.includeRecentChatContext,
+                            onCheckedChange = { onUpdateConfig(config.copy(includeRecentChatContext = it)) })
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = ZunoDesignTokens.HairlineDivider)
                     Row(
@@ -592,7 +764,7 @@ internal fun SwarmSettingsSheet(
             title = "Reset Agent Swarm defaults?",
             icon = Icons.Rounded.RestartAlt,
             isDestructive = true,
-            text = { Text("Presets, overrides, and custom Agent safety settings will revert to defaults.") },
+            text = { Text("Presets, overrides, and custom Agent safety settings will revert to defaults. Your saved Custom Squads will be preserved.") },
             confirmButton = {
                 com.ahmedbadr.myai.ZunoDialogDestructiveButton("Reset") {
                     showResetConfirm = false
@@ -671,20 +843,15 @@ internal fun SwarmPill(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 internal fun ThinkingTierStrip(
     selected: SwarmThinkingTier,
-    supportsXHigh: Boolean,
+    visibleTiers: List<SwarmThinkingTier>,
     onSelect: (SwarmThinkingTier) -> Unit
 ) {
     SwarmPillStrip {
-        listOfNotNull(
-            SwarmThinkingTier.AUTO,
-            SwarmThinkingTier.LOW,
-            SwarmThinkingTier.MEDIUM,
-            SwarmThinkingTier.HIGH,
-            SwarmThinkingTier.XHIGH.takeIf { supportsXHigh }
-        ).forEach { tier ->
+        visibleTiers.forEach { tier ->
             SwarmPill(
                 when (tier) {
                     SwarmThinkingTier.AUTO -> "Auto"
+                    SwarmThinkingTier.MINIMAL -> "Minimal"
                     SwarmThinkingTier.LOW -> "Low"
                     SwarmThinkingTier.MEDIUM -> "Medium"
                     SwarmThinkingTier.HIGH -> "High"
