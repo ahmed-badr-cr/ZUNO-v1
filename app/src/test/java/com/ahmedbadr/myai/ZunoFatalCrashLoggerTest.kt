@@ -85,6 +85,6 @@ class ZunoFatalCrashLoggerTest {
 
     private class LinkedCause(message: String) : RuntimeException(message) {
         var next: Throwable? = null
-        override fun getCause(): Throwable? = next
+        override val cause: Throwable? get() = next
     }
 }
