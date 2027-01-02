@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -62,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -91,6 +93,10 @@ import com.ahmedbadr.myai.ui.theme.tabularNums
 import com.ahmedbadr.myai.ui.theme.ZunoDesignTokens
 import java.util.Locale
 import kotlinx.coroutines.delay
+
+internal const val SWARM_CARD_MAX_WIDTH_DP = 680
+internal const val LIVE_PEEK_INLINE_MAX_LINES = 12
+internal const val TRACE_COPY_RESET_DELAY_MILLIS = 1_500L
 
 internal data class SwarmLaneProgress(val completedCount: Int, val finishedCount: Int, val totalCount: Int, val progressFraction: Float)
 internal fun formatSwarmDuration(durationMs: Long): String {
@@ -160,9 +166,10 @@ internal fun SwarmLiveRadarCard(
     val expandedLanes = remember(state.runId) { mutableStateMapOf<String, Boolean>() }
     val clipboard = LocalClipboardManager.current
     var copiedLaneId by remember { mutableStateOf<String?>(null) }
+    var fullPeekLane by remember(state.startedAtMillis) { mutableStateOf<SwarmLaneTrace?>(null) }
     LaunchedEffect(copiedLaneId) {
         if (copiedLaneId != null) {
-            delay(1_500L)
+            delay(TRACE_COPY_RESET_DELAY_MILLIS)
             copiedLaneId = null
         }
     }
@@ -174,8 +181,9 @@ internal fun SwarmLiveRadarCard(
     )
     val presetVisuals = swarmPresetVisuals(state.preset)
 
-    Surface(
-        modifier = modifier.fillMaxWidth(),
+    Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+        Surface(
+        modifier = Modifier.fillMaxWidth().widthIn(max = SWARM_CARD_MAX_WIDTH_DP.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)
@@ -219,6 +227,7 @@ internal fun SwarmLiveRadarCard(
                         Text(
                             state.statusLabel.ifBlank { state.phase.name.replace('_', ' ') },
                             style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f, fill = false),
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
@@ -227,11 +236,11 @@ internal fun SwarmLiveRadarCard(
                         if (state.isRunning && state.startedAtMillis > 0L) SwarmElapsedTimerPill(state.startedAtMillis)
                     }
                 }
-                if (state.isRunning) {
+                if (state.isRunning && state.phase != SwarmExecutionPhase.AWAITING_PLAN_APPROVAL) {
                     ZunoDestructiveButton(
                         text = "Stop",
                         onClick = onStopRun,
-                        modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+                        modifier = Modifier.minimumInteractiveComponentSize().defaultMinSize(minHeight = 36.dp),
                         icon = Icons.Rounded.Stop,
                         contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)
                     )
@@ -321,7 +330,8 @@ internal fun SwarmLiveRadarCard(
                             }
                         }
                         pendingPlanDrafts.forEachIndexed { index, angle ->
-                            Surface(
+                            key(angle.id) {
+                                Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 shape = RoundedCornerShape(11.dp),
@@ -360,6 +370,7 @@ internal fun SwarmLiveRadarCard(
                                     )
                                 }
                             }
+                            }
                         }
                         ZunoSecondaryButton(
                             text = if (pendingPlanDrafts.size < maxAngles) "+ Add angle (${pendingPlanDrafts.size}/$maxAngles)" else "Call budget limit reached ($maxAngles/$maxAngles)",
@@ -387,14 +398,52 @@ internal fun SwarmLiveRadarCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     waveLanes.forEach { lane ->
-                        SwarmLiveLaneCard(lane, state, expandedLanes, copiedLaneId, clipboard, onSkipLane) { copiedLaneId = it }
+                        SwarmLiveLaneCard(lane, state, expandedLanes, copiedLaneId, clipboard, onSkipLane, { copiedLaneId = it }, onOpenFullPreview = { fullPeekLane = it })
                     }
                 }
             } else {
                 state.lanes.forEach { lane ->
-                    SwarmLiveLaneCard(lane, state, expandedLanes, copiedLaneId, clipboard, onSkipLane) { copiedLaneId = it }
+                    SwarmLiveLaneCard(lane, state, expandedLanes, copiedLaneId, clipboard, onSkipLane, { copiedLaneId = it }, onOpenFullPreview = { fullPeekLane = it })
                 }
             }
+        }
+        fullPeekLane?.let { peekLane ->
+            AlertDialog(
+                onDismissRequest = { fullPeekLane = null },
+                title = {
+                    Text(
+                        peekLane.title,
+                        style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content)
+                    )
+                },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                peekLane.outputText,
+                                style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(peekLane.outputText))
+                        copiedLaneId = peekLane.laneId
+                    }) {
+                        Text(if (copiedLaneId == peekLane.laneId) "Copied" else "Copy")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { fullPeekLane = null }) { Text("Close") }
+                }
+            )
         }
     }
 }
@@ -407,8 +456,11 @@ private fun SwarmLiveLaneCard(
     copiedLaneId: String?,
     clipboard: androidx.compose.ui.platform.ClipboardManager,
     onSkipLane: (String) -> Unit,
-    onCopyComplete: (String?) -> Unit
+    onCopyComplete: (String?) -> Unit,
+    onOpenFullPreview: (SwarmLaneTrace) -> Unit = {}
 ) {
+    var peekHasOverflow by remember(lane.laneId, lane.outputText) { mutableStateOf(false) }
+    val showFullPreviewButton = peekHasOverflow || lane.outputText.length > 500 || lane.outputText.count { it == '\n' } >= LIVE_PEEK_INLINE_MAX_LINES
     val expanded = expandedLanes[lane.laneId] == true
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -434,11 +486,14 @@ private fun SwarmLiveLaneCard(
                 if (lane.hedgedWin) HedgedLaneBadge()
                 RadarBadge(laneStatusLabel(lane.status), false, tint = laneStatusColor(lane.status))
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 if (lane.accountLabel.isNotBlank()) RadarBadge(lane.accountLabel, false)
                 if (lane.durationMillis > 0L) Text(formatSwarmDuration(lane.durationMillis), style = MaterialTheme.typography.labelSmall.tabularNums(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (lane.totalTokens > 0) Text("${formatContextMeterTokens(lane.totalTokens)} tok", style = MaterialTheme.typography.labelSmall.tabularNums(), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.weight(1f))
                 if (lane.status == SwarmLaneStatus.COMPLETED && lane.outputText.isNotBlank()) {
                     Surface(
                         onClick = { expandedLanes[lane.laneId] = !expanded },
@@ -471,8 +526,19 @@ private fun SwarmLiveLaneCard(
                     shape = RoundedCornerShape(9.dp),
                     border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState()).padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                            if (showFullPreviewButton) {
+                                Surface(
+                                    onClick = { onOpenFullPreview(lane) },
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                    shape = ZunoDesignTokens.PillShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, ZunoDesignTokens.SubtleBorder)
+                                ) {
+                                    Text("Open full preview", modifier = Modifier.defaultMinSize(minHeight = 30.dp).padding(horizontal = 9.dp, vertical = 5.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
+                            }
                             Surface(
                                 onClick = { clipboard.setText(AnnotatedString(lane.outputText)); onCopyComplete(lane.laneId) },
                                 modifier = Modifier.minimumInteractiveComponentSize(),
@@ -488,13 +554,13 @@ private fun SwarmLiveLaneCard(
                                 }
                             }
                         }
-                        Text(lane.outputText, style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content), color = MaterialTheme.colorScheme.onSurface)
+                        Text(lane.outputText, style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content), color = MaterialTheme.colorScheme.onSurface, maxLines = LIVE_PEEK_INLINE_MAX_LINES, overflow = TextOverflow.Ellipsis, onTextLayout = { if (it.hasVisualOverflow) peekHasOverflow = true })
                     }
                 }
             }
             if (lane.status in setOf(SwarmLaneStatus.FAILED, SwarmLaneStatus.FILTERED_SAFETY, SwarmLaneStatus.SKIPPED)) {
                 lane.errorNote?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = if (lane.status == SwarmLaneStatus.SKIPPED) ZunoDesignTokens.StatusWarning else MaterialTheme.colorScheme.error)
+                    Text(it, style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content), color = if (lane.status == SwarmLaneStatus.SKIPPED) ZunoDesignTokens.StatusWarning else MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -520,8 +586,9 @@ internal fun SwarmPartialFindingsBanner(
         .take(2)
         .joinToString(" · ")
         .ifBlank { partialMarkdown.trim() }
-    Surface(
-        modifier = modifier.fillMaxWidth(),
+    Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+        Surface(
+        modifier = Modifier.fillMaxWidth().widthIn(max = SWARM_CARD_MAX_WIDTH_DP.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, ZunoDesignTokens.AgentAccentBorder)
@@ -561,6 +628,7 @@ internal fun SwarmPartialFindingsBanner(
                     ZunoPrimaryButton(text = "Save Partial", onClick = onSavePartial)
                 }
             }
+        }
         }
     }
 }
