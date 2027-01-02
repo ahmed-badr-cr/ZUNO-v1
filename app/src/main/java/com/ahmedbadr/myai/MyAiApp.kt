@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -176,6 +177,7 @@ import com.ahmedbadr.myai.swarm.SwarmReserveMode
 import com.ahmedbadr.myai.swarm.SwarmRunTrace
 import com.ahmedbadr.myai.swarm.SwarmSettingsSheet
 import com.ahmedbadr.myai.swarm.SwarmForegroundService
+import com.ahmedbadr.myai.swarm.SwarmBackgroundRunBridge
 import com.ahmedbadr.myai.swarm.SwarmLiveRadarCard
 import com.ahmedbadr.myai.swarm.SwarmPartialFindingsBanner
 import com.ahmedbadr.myai.swarm.SwarmTraceViewerSheet
@@ -213,7 +215,9 @@ private data class PendingMarkdownExport(
 @Composable
 fun MyAiApp(
     incomingShare: IncomingSharePayload? = null,
-    onConsumeIncomingShare: (Long) -> Unit = {}
+    onConsumeIncomingShare: (Long) -> Unit = {},
+    pendingSwarmConversationId: String? = null,
+    onConsumePendingSwarmConversationId: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -313,8 +317,9 @@ fun MyAiApp(
     var markdownExportLoading by remember { mutableStateOf(false) }
     var swarmReadyKeysCount by remember { mutableStateOf(0) }
     val currentView = LocalView.current
-    DisposableEffect(currentView, isSwarmRunning, swarmConfig.backgroundRunServiceEnabled) {
-        currentView.keepScreenOn = isSwarmRunning && !swarmConfig.backgroundRunServiceEnabled
+    val isBackgroundServiceActive by SwarmBackgroundRunBridge.isBackgroundServiceActive.collectAsState()
+    DisposableEffect(currentView, isSwarmRunning, isBackgroundServiceActive) {
+        currentView.keepScreenOn = shouldKeepSwarmScreenAwake(isSwarmRunning, isBackgroundServiceActive)
         onDispose { currentView.keepScreenOn = false }
     }
 
@@ -575,6 +580,7 @@ fun MyAiApp(
                 isAnalyzingAudio = isAnalyzingAudio,
                 isLiveTranscriptionActiveOrConnecting = liveSession != null || isLiveConnecting,
                 isLiveVoiceActiveOrConnecting = liveVoiceSession != null || isLiveVoiceConnecting,
+                isSwarmRunning = isSwarmRunning,
                 isEditingMessage = editingMessageId != null
             )
             if (blockReason != null) {
@@ -722,6 +728,17 @@ fun MyAiApp(
             if (shouldConsumeIncomingShare(wasCancelled)) onConsumeIncomingShare(payload.id)
         }
     }
+    LaunchedEffect(pendingSwarmConversationId) {
+        val targetConvId = pendingSwarmConversationId ?: return@LaunchedEffect
+        try {
+            showSettings = false
+            showAgentSettingsSheet = false
+            selectedConversationId = targetConvId
+            workspaceWorldName = WorkspaceWorld.AGENT.name
+        } finally {
+            onConsumePendingSwarmConversationId(targetConvId)
+        }
+    }
     var liveVoiceConversationId by remember { mutableStateOf<String?>(null) }
     var liveVoiceAttachChatContext by remember(conversationPreferences) {
         mutableStateOf(conversationPreferences.getBoolean("live_voice_attach_chat_context", true))
@@ -786,18 +803,22 @@ fun MyAiApp(
         swarmConfig = updated
         scope.launch(Dispatchers.IO) { runCatching { swarmPreferencesStore.saveConfig(updated) } }
     }
+    var swarmNotificationWarning by remember { mutableStateOf<String?>(null) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
+            swarmNotificationWarning = null
             updateSwarmConfig(swarmConfig.copy(backgroundRunServiceEnabled = true))
             generationOwner.errorText.value = null
             generationOwner.errorRecoveryAction.value = ErrorRecoveryAction.NONE
             generationOwner.errorIsWarning.value = false
         } else {
+            val msg = "Notification permission is required to show live progress and the Stop button for Background Swarm Runs."
+            swarmNotificationWarning = msg
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             updateSwarmConfig(swarmConfig.copy(backgroundRunServiceEnabled = false))
-            generationOwner.errorText.value =
-                "Notification permission is required to show live progress and the Stop button for Background Swarm Runs."
+            generationOwner.errorText.value = msg
             generationOwner.errorRecoveryAction.value = ErrorRecoveryAction.NONE
             generationOwner.errorIsWarning.value = true
         }
@@ -3129,7 +3150,7 @@ fun MyAiApp(
                     persistedUserContent = userMessage.content,
                     customSquad = matchedSquad,
                     existingUserMessageId = userMessage.id,
-                    onBackgroundServiceStart = { SwarmForegroundService.startSafely(appContext) }
+                    onBackgroundServiceStart = { startSwarmBackgroundServiceSafely(context, appContext) }
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -3701,7 +3722,7 @@ fun MyAiApp(
                                             generationOwner.retryFailedSwarmRun(
                                                 accountsOverride = accounts,
                                                 preferredAccountIdOverride = selectedAccountId,
-                                                onBackgroundServiceStart = { SwarmForegroundService.startSafely(appContext) }
+                                                onBackgroundServiceStart = { startSwarmBackgroundServiceSafely(context, appContext) }
                                             )
                                         }
                                     )
@@ -3738,7 +3759,7 @@ fun MyAiApp(
                                                 chatSafetySettings = currentModelSettings?.safetySettings.orEmpty(),
                                                 customAgentSafetySettings = customAgentSafetySettings,
                                                 customSquad = squadForRetry,
-                                                onBackgroundServiceStart = { SwarmForegroundService.startSafely(appContext) }
+                                                onBackgroundServiceStart = { startSwarmBackgroundServiceSafely(context, appContext) }
                                             )
                                         }
                                     )
@@ -3841,7 +3862,7 @@ fun MyAiApp(
                                             customSquad = effectiveSquad,
                                             persistedUserGenerationSettingsJson =
                                                 encodeUserEscalationMetadata(payload.escalationMetadata),
-                                            onBackgroundServiceStart = { SwarmForegroundService.startSafely(appContext) }
+                                            onBackgroundServiceStart = { startSwarmBackgroundServiceSafely(context, appContext) }
                                         )
                                         autoFollowStreaming = true
                                         bottomChatItemIndex?.let { index ->
@@ -4107,7 +4128,7 @@ fun MyAiApp(
                                                     generationOwner.retryFailedSwarmRun(
                                                         accountsOverride = accounts,
                                                         preferredAccountIdOverride = selectedAccountId,
-                                                        onBackgroundServiceStart = { SwarmForegroundService.startSafely(appContext) }
+                                                        onBackgroundServiceStart = { startSwarmBackgroundServiceSafely(context, appContext) }
                                                     )
                                                 }
                                             }
@@ -4131,7 +4152,7 @@ fun MyAiApp(
                                                         chatSafetySettings = currentModelSettings?.safetySettings.orEmpty(),
                                                         customAgentSafetySettings = customAgentSafetySettings,
                                                         customSquad = squadForRetry,
-                                                        onBackgroundServiceStart = { SwarmForegroundService.startSafely(appContext) }
+                                                        onBackgroundServiceStart = { startSwarmBackgroundServiceSafely(context, appContext) }
                                                     )
                                                 }
                                             }
@@ -4213,7 +4234,7 @@ fun MyAiApp(
                                             generationOwner.retryFailedSwarmRun(
                                                 accountsOverride = accounts,
                                                 preferredAccountIdOverride = selectedAccountId,
-                                                onBackgroundServiceStart = { SwarmForegroundService.startSafely(appContext) }
+                                                onBackgroundServiceStart = { startSwarmBackgroundServiceSafely(context, appContext) }
                                             )
                                         }
                                     } else {
@@ -4640,7 +4661,7 @@ fun MyAiApp(
                                             customSquad = if (!isMapReduceLaunch && swarmConfig.recipe == SwarmRecipe.CUSTOM_SQUAD) activeCustomSquad else null,
                                             attachedDocuments = docsSnapshot,
                                             onConversationCreated = { newId -> selectedConversationId = newId },
-                                            onBackgroundServiceStart = { SwarmForegroundService.startSafely(appContext) }
+                                            onBackgroundServiceStart = { startSwarmBackgroundServiceSafely(context, appContext) }
                                         )
                                     } else if (canLaunchSwarmNow && swarmReadyKeysCount <= 0 &&
                                         (draft.isNotBlank() || agentAttachedDocuments.isNotEmpty())
@@ -4800,6 +4821,11 @@ fun MyAiApp(
         )
     }
     if (!showSettings && showAgentSettingsSheet) {
+        val effectiveNotificationWarning = swarmNotificationWarning ?: if (
+            swarmConfig.backgroundRunServiceEnabled && !SwarmForegroundService.canPostNotifications(appContext)
+        ) {
+            "Notifications are disabled in Android Settings. Re-enable them for Background Swarm Runs."
+        } else null
         SwarmSettingsSheet(
             config = swarmConfig, customSafetySettings = customAgentSafetySettings,
             availableModels = availableSwarmModels, activeChatModelId = selectedModelId,
@@ -4823,15 +4849,24 @@ fun MyAiApp(
                 showSettings = true
             },
             onDismiss = { showAgentSettingsSheet = false },
+            notificationPermissionWarning = effectiveNotificationWarning,
+            onOpenNotificationSettings = {
+                runCatching {
+                    context.startActivity(SwarmForegroundService.buildNotificationSettingsIntent(context))
+                }
+            },
             onToggleBackgroundRunService = { enabled ->
                 if (!enabled) {
+                    swarmNotificationWarning = null
                     updateSwarmConfig(swarmConfig.copy(backgroundRunServiceEnabled = false))
                     if (!isSwarmRunning) SwarmForegroundService.stopSafely(appContext)
                 } else if (SwarmForegroundService.canPostNotifications(appContext)) {
+                    swarmNotificationWarning = null
                     updateSwarmConfig(swarmConfig.copy(backgroundRunServiceEnabled = true))
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 } else {
+                    swarmNotificationWarning = null
                     updateSwarmConfig(swarmConfig.copy(backgroundRunServiceEnabled = true))
                 }
             }
@@ -5183,6 +5218,26 @@ fun MyAiApp(
     }
         }
     }
+}
+
+private fun startSwarmBackgroundServiceSafely(context: Context, appContext: Context): Boolean {
+    if (!SwarmForegroundService.canPostNotifications(appContext)) {
+        Toast.makeText(
+            context,
+            "Notifications are disabled in Android Settings. Keeping the screen awake instead.",
+            Toast.LENGTH_LONG
+        ).show()
+        return false
+    }
+    val started = SwarmForegroundService.startSafely(appContext)
+    if (!started) {
+        Toast.makeText(
+            context,
+            "Android blocked the background Swarm service. Keeping the screen awake instead.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+    return started
 }
 
 private suspend fun scrollChatToBottom(
