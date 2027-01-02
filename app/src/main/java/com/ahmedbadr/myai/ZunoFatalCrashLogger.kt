@@ -147,7 +147,6 @@ private fun captureLogcatTail(): String? = runCatching {
         future.get(2, TimeUnit.SECONDS).take(65_536)
     } finally {
         process.destroy()
-        if (process.isAlive) process.destroyForcibly()
         executor.shutdownNow()
     }
 }.getOrNull()
