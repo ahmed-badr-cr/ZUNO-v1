@@ -230,7 +230,6 @@ class SwarmTurboHedgeAndBackgroundTest {
             index == 1, 1_700_000_000_000L, 1_700_000_000_000L
         )
     }
-}
 
     @Test
     fun screenWakeAndBackgroundNotificationPoliciesAndSpecialAlertModels() {
@@ -321,6 +320,7 @@ class SwarmTurboHedgeAndBackgroundTest {
             SwarmBackgroundRunBridge.resetForTests()
         }
     }
+}
 
 private class TestSwarmStore : SwarmKeyValueStore {
     private val values = mutableMapOf<String, String>()
