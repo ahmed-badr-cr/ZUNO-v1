@@ -111,7 +111,8 @@ internal fun estimatePreFlightSwarm(
     manualConcurrencyCap: Int?,
     maxCallsPerRun: Int,
     customSquad: CustomSquad? = null,
-    attachedDocuments: List<SwarmExtractedDocument> = emptyList<SwarmExtractedDocument>()
+    attachedDocuments: List<SwarmExtractedDocument> = emptyList<SwarmExtractedDocument>(),
+    precomputedMapReducePlan: SwarmMapReducePlan? = null
 ): SwarmPreFlightEstimate {
     val angles: Int
     val parallel: Int
@@ -146,14 +147,16 @@ internal fun estimatePreFlightSwarm(
             calls = (memberCount + 1).coerceAtMost(maxCallsPerRun.coerceAtLeast(3))
         }
         SwarmRecipe.MAP_REDUCE -> {
-            if (attachedDocuments.isNotEmpty()) {
-                val plan = planMapReduceExecution(
+            val plan = precomputedMapReducePlan ?: if (attachedDocuments.isNotEmpty()) {
+                planMapReduceExecution(
                     documents = attachedDocuments,
                     preset = preset,
                     readyKeyCount = readyKeyCount,
                     maxCallsPerRun = maxCallsPerRun,
                     manualConcurrencyCap = manualConcurrencyCap
                 )
+            } else null
+            if (plan != null && plan.chunks.isNotEmpty()) {
                 return SwarmPreFlightEstimate(
                     estimatedCalls = plan.estimatedTotalCalls.coerceAtLeast(2),
                     maxParallelLanes = plan.plannedConcurrency.coerceAtLeast(1),
