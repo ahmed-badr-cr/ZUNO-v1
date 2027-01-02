@@ -735,17 +735,6 @@ fun MyAiApp(
             if (shouldConsumeIncomingShare(wasCancelled)) onConsumeIncomingShare(payload.id)
         }
     }
-    LaunchedEffect(pendingSwarmConversationId) {
-        val targetConvId = pendingSwarmConversationId ?: return@LaunchedEffect
-        try {
-            showSettings = false
-            showAgentSettingsSheet = false
-            selectedConversationId = targetConvId
-            workspaceWorldName = WorkspaceWorld.AGENT.name
-        } finally {
-            onConsumePendingSwarmConversationId(targetConvId)
-        }
-    }
     var liveVoiceConversationId by remember { mutableStateOf<String?>(null) }
     var liveVoiceAttachChatContext by remember(conversationPreferences) {
         mutableStateOf(conversationPreferences.getBoolean("live_voice_attach_chat_context", true))
@@ -1917,6 +1906,32 @@ fun MyAiApp(
         }
     }
 
+    LaunchedEffect(pendingSwarmConversationId, conversations != null, showSettings) {
+        val targetConvId = pendingSwarmConversationId ?: return@LaunchedEffect
+        if (conversations == null) return@LaunchedEffect
+        if (showSettings && hasUnsavedModelChanges) {
+            requestCloseSettings()
+            return@LaunchedEffect
+        }
+        try {
+            if (showSettings) {
+                requestCloseSettings()
+            }
+            showAgentSettingsSheet = false
+            if (targetConvId != selectedConversationId) {
+                inChatSearchOpen = false
+                inChatSearchQuery = ""
+                activeSearchMatchIndex = 0
+                pendingJumpMessageId = null
+                highlightedMessageId = null
+                restoreConversationModel(targetConvId)
+                selectedConversationId = targetConvId
+            }
+            workspaceWorldName = WorkspaceWorld.AGENT.name
+        } finally {
+            onConsumePendingSwarmConversationId(targetConvId)
+        }
+    }
     LaunchedEffect(showSettings) {
         if (!showSettings) {
             stopSettingsTtsPreview()
@@ -3821,9 +3836,9 @@ fun MyAiApp(
                                     InterruptedResponseCard(
                                         title = if (timedOut) "Agent Swarm paused" else "Agent Swarm interrupted",
                                         buttonText = "Retry Swarm",
-                                        enabled = swarmReadyKeysCount > 0 && !isSending && !isSwarmRunning,
-                                        disabledHint = if (swarmReadyKeysCount <= 0) {
-                                            "Add or enable a ready Gemini API key to retry in Agent Swarm."
+                                        enabled = swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true) && !isSending && !isSwarmRunning,
+                                        disabledHint = if (swarmReadyKeysCount <= 0 || swarmReadiness?.isLaunchable == false) {
+                                            swarmReadiness?.blockingReason ?: "Add or enable a ready Gemini API key to retry in Agent Swarm."
                                         } else null,
                                         subtitle = if (timedOut) {
                                             "Android paused this Agent Swarm run at the OS time limit. Retry in Agent Swarm without duplicating the message."
