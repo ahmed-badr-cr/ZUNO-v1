@@ -232,23 +232,6 @@ class SwarmTurboHedgeAndBackgroundTest {
     }
 }
 
-private class TestSwarmStore : SwarmKeyValueStore {
-    private val values = mutableMapOf<String, String>()
-    override fun getString(key: String): String? = values[key]
-    override fun putString(key: String, value: String) { values[key] = value }
-}
-
-private class TestPoolStore : PoolKeyValueStore {
-    private val booleans = mutableMapOf<String, Boolean>()
-    private val strings = mutableMapOf<String, String>()
-    override fun getBoolean(key: String, defaultValue: Boolean): Boolean = booleans[key] ?: defaultValue
-    override fun putBoolean(key: String, value: Boolean) { booleans[key] = value }
-    override fun getString(key: String): String? = strings[key]
-    override fun putString(key: String, value: String) { strings[key] = value }
-    override fun putStringSync(key: String, value: String): Boolean { strings[key] = value; return true }
-    override fun allKeys(): Set<String> = strings.keys.toSet()
-    override fun removeKeys(keys: Set<String>) { keys.forEach(strings::remove) }
-
     @Test
     fun screenWakeAndBackgroundNotificationPoliciesAndSpecialAlertModels() {
         assertTrue(shouldKeepSwarmScreenAwake(isSwarmRunning = true, isBackgroundServiceActive = false))
@@ -338,4 +321,23 @@ private class TestPoolStore : PoolKeyValueStore {
             SwarmBackgroundRunBridge.resetForTests()
         }
     }
+
+private class TestSwarmStore : SwarmKeyValueStore {
+    private val values = mutableMapOf<String, String>()
+    override fun getString(key: String): String? = values[key]
+    override fun putString(key: String, value: String) { values[key] = value }
+}
+
+private class TestPoolStore : PoolKeyValueStore {
+    private val booleans = mutableMapOf<String, Boolean>()
+    private val strings = mutableMapOf<String, String>()
+    override fun getBoolean(key: String, defaultValue: Boolean): Boolean = booleans[key] ?: defaultValue
+    override fun putBoolean(key: String, value: Boolean) { booleans[key] = value }
+    override fun getString(key: String): String? = strings[key]
+    override fun putString(key: String, value: String) { strings[key] = value }
+    override fun putStringSync(key: String, value: String): Boolean { strings[key] = value; return true }
+    override fun allKeys(): Set<String> = strings.keys.toSet()
+    override fun removeKeys(keys: Set<String>) { keys.forEach(strings::remove) }
+
+
 }
