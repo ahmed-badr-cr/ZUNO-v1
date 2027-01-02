@@ -361,4 +361,64 @@ class ChatScrollPolicyTest {
         assertEquals(-1, resolveMessageLazyItemIndex(-5, showWelcome = true, compactionDividerAfterMessageIndex = 2))
     }
 
+
+@Test
+    fun totalItemCountAndBottomIndexAccountForTrailingSwarmItems() {
+        assertEquals(5, chatTotalLazyItemCount(
+            4, showWelcome = false, showStreaming = false, hasCompactionDivider = false,
+            showSwarmRadar = true
+        ))
+        assertEquals(4, resolveChatBottomItemIndex(
+            4, showWelcome = false, showStreaming = false, hasCompactionDivider = false,
+            showSwarmRadar = true
+        ))
+
+        assertEquals(6, chatTotalLazyItemCount(
+            4, showWelcome = false, showStreaming = false, showSwarmRadar = true,
+            showSwarmJudgeStream = true
+        ))
+        assertEquals(5, resolveChatBottomItemIndex(
+            4, showWelcome = false, showStreaming = false, showSwarmRadar = true,
+            showSwarmJudgeStream = true
+        ))
+
+        assertEquals(5, chatTotalLazyItemCount(
+            4, showWelcome = false, showStreaming = false, showSwarmPartialBanner = true
+        ))
+        assertEquals(4, resolveChatBottomItemIndex(
+            4, showWelcome = false, showStreaming = false, showSwarmPartialBanner = true
+        ))
+
+        assertEquals(7, chatTotalLazyItemCount(
+            4, showWelcome = false, showStreaming = false, hasCompactionDivider = true,
+            showSwarmRadar = true, showSwarmJudgeStream = true
+        ))
+        assertEquals(6, resolveChatBottomItemIndex(
+            4, showWelcome = false, showStreaming = false, hasCompactionDivider = true,
+            showSwarmRadar = true, showSwarmJudgeStream = true
+        ))
+    }
+
+    @Test
+    fun swarmOnlyIdleListResolvesValidBottomIndexWithoutNormalMessages() {
+        assertEquals(0, chatTotalLazyItemCount(0, showWelcome = false, showStreaming = false))
+        assertEquals(null, resolveChatBottomItemIndex(0, showWelcome = false, showStreaming = false))
+
+        assertEquals(1, chatTotalLazyItemCount(
+            0, showWelcome = false, showStreaming = false, showSwarmRadar = true
+        ))
+        assertEquals(0, resolveChatBottomItemIndex(
+            0, showWelcome = false, showStreaming = false, showSwarmRadar = true
+        ))
+
+        assertEquals(2, chatTotalLazyItemCount(
+            0, showWelcome = false, showStreaming = false,
+            showSwarmRadar = true, showSwarmJudgeStream = true
+        ))
+        assertEquals(1, resolveChatBottomItemIndex(
+            0, showWelcome = false, showStreaming = false,
+            showSwarmRadar = true, showSwarmJudgeStream = true
+        ))
+    }
+
 }
