@@ -8,6 +8,7 @@ import com.ahmedbadr.myai.swarm.CustomSquadPattern
 import com.ahmedbadr.myai.swarm.SwarmAgentRole
 import com.ahmedbadr.myai.swarm.SwarmLaneStatus
 import com.ahmedbadr.myai.swarm.SwarmLaneTrace
+import com.ahmedbadr.myai.swarm.SwarmNumberedSource
 import com.ahmedbadr.myai.swarm.SwarmPreset
 import com.ahmedbadr.myai.swarm.SwarmRecipe
 import com.ahmedbadr.myai.swarm.SwarmRunTrace
@@ -580,4 +581,85 @@ class ChatEscalationAndExportTest {
         )
     }
 
+
+    @Test
+    fun escalationRaisesCapsAndAppendsExplicitTruncationMarkersWhenExceeded() {
+        assertEquals(4_000, ESCALATION_MAX_QUESTION_CHARS)
+        assertEquals(12_000, ESCALATION_MAX_REPLY_CHARS)
+
+        val withinCap = buildEscalationPayload(
+            messages = listOf(
+                message("question-within", "user", "q".repeat(3_500)),
+                message("assistant-within", "assistant", "r".repeat(10_000))
+            ),
+            targetMessageId = "assistant-within",
+            recipe = SwarmRecipe.WAR_ROOM
+        )!!
+        assertTrue(withinCap.engineQuery.contains("r".repeat(10_000)))
+        assertFalse(withinCap.engineQuery.contains("[... truncated"))
+
+        val truncated = buildEscalationPayload(
+            messages = listOf(
+                message("question-over", "user", "q".repeat(4_500)),
+                message("assistant-over", "assistant", "r".repeat(13_500))
+            ),
+            targetMessageId = "assistant-over",
+            recipe = SwarmRecipe.WAR_ROOM
+        )!!
+        assertTrue(truncated.engineQuery.contains("\n[... truncated to 4000 of 4500 chars]"))
+        assertTrue(truncated.engineQuery.contains("\n[... truncated to 12000 of 13500 chars]"))
+        assertEquals(13_500, truncated.targetReplyFullText.length)
+        assertEquals(2_500, truncated.escalationMetadata.originalQuestion.length)
+    }
+
+    @Test
+    fun traceMarkdownExportsFilteredSafetyNotesVerifiedSourcesAndEscapesSummaryHtml() {
+        val filteredLane = lane(
+            "safety-lane",
+            1,
+            SwarmAgentRole.WEB_SEARCHER,
+            "Safety review",
+            ""
+        ).copy(
+            status = SwarmLaneStatus.FILTERED_SAFETY,
+            outputText = "",
+            errorNote = "Blocked by safety filter (HARM_CATEGORY_DANGEROUS_CONTENT)"
+        )
+        val runTrace = trace(listOf(filteredLane), SwarmRecipe.CUSTOM_SQUAD).copy(
+            customSquadName = "Audit <v2> </summary>",
+            verifiedSources = listOf(
+                SwarmNumberedSource(1, "Normal source", "https://example.com/normal", "example.com"),
+                SwarmNumberedSource(2, "Unsafe </details> title", "https://example.com/safe", "example.com")
+            )
+        )
+
+        val md = formatSwarmTraceDetailsMarkdown(runTrace)
+        val summary = md.substringBefore(")</summary>")
+        assertTrue(summary.contains("Audit &lt;v2&gt; &lt;/summary&gt;"))
+        assertTrue(md.contains(")</summary>"))
+        assertTrue(md.contains("Blocked by safety filter (HARM_CATEGORY_DANGEROUS_CONTENT)"))
+        assertTrue(md.contains("### Verified Sources"))
+        assertTrue(md.contains("https://example.com/normal"))
+        assertTrue(md.contains("https://example.com/safe"))
+        assertTrue(md.indexOf("</details>") == md.lastIndexOf("</details>"))
+    }
+
+    @Test
+    fun conversationMarkdownMarksPartialAssistantHeadingsOnly() {
+        val messages = listOf(
+            message("user-1", "user", "User question"),
+            message("assistant-complete", "assistant", "Completed answer", modelId = "gemini-3.8-flash"),
+            message(
+                "assistant-partial",
+                "assistant",
+                "Partial answer",
+                modelId = "gemini-3.8-flash",
+                status = "partial"
+            )
+        )
+
+        val md = formatConversationToMarkdown(conversation(), messages, includeTraces = false)
+        assertTrue(md.contains("gemini-3.8-flash (Partial)"))
+        assertEquals(1, Regex("\\(Partial\\)").findAll(md).count())
+    }
 }
