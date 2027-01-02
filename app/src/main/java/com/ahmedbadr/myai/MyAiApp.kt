@@ -4884,18 +4884,18 @@ fun MyAiApp(
             onDismiss = { swarmUi.showCustomSquadsSheet = false }
         )
     }
-    if (showCustomSquadEditor) {
-        val resolvedForEditor = resolveSwarmModels(swarmConfig, availableSwarmModels, selectedModelId)
-        val workerSupportsSampling = availableSwarmModels
+    if (swarmUi.showCustomSquadEditor) {
+        val resolvedForEditor = resolveSwarmModels(swarmUi.swarmConfig, swarmUi.availableSwarmModels, selectedModelId)
+        val workerSupportsSampling = swarmUi.availableSwarmModels
             .firstOrNull { it.id == resolvedForEditor.nonSearchWorkerModelId }
             ?.supportsSampling == true
         CustomSquadEditorSheet(
-            initialSquad = editingCustomSquad,
+            initialSquad = swarmUi.editingCustomSquad,
             workerSupportsSampling = workerSupportsSampling,
-            isSaving = isMutatingCustomSquad,
+            isSaving = swarmUi.isMutatingCustomSquad,
             onSave = { draftSquad ->
-                if (!isMutatingCustomSquad) {
-                    isMutatingCustomSquad = true
+                if (!swarmUi.isMutatingCustomSquad) {
+                    swarmUi.isMutatingCustomSquad = true
                     scope.launch {
                         try {
                             val result = withContext(Dispatchers.IO) {
@@ -4903,52 +4903,52 @@ fun MyAiApp(
                                 saved to customSquadStore.loadAllSquads()
                             }
                             val saved = result.first
-                            customSquads = result.second
+                            swarmUi.customSquads = result.second
                             updateSwarmConfig(
-                                swarmConfig.copy(
+                                swarmUi.swarmConfig.copy(
                                     recipe = SwarmRecipe.CUSTOM_SQUAD,
                                     selectedCustomSquadId = saved.id
                                 )
                             )
-                            showCustomSquadEditor = false
-                            editingCustomSquad = null
+                            swarmUi.showCustomSquadEditor = false
+                            swarmUi.editingCustomSquad = null
                             Toast.makeText(context, "Saved '${saved.name}'", Toast.LENGTH_SHORT).show()
                         } catch (error: Exception) {
                             Toast.makeText(context, error.message ?: "Unable to save squad.", Toast.LENGTH_LONG).show()
                         } finally {
-                            isMutatingCustomSquad = false
+                            swarmUi.isMutatingCustomSquad = false
                         }
                     }
                 }
             },
             onDismiss = {
-                showCustomSquadEditor = false
-                editingCustomSquad = null
-                showCustomSquadsSheet = true
+                swarmUi.showCustomSquadEditor = false
+                swarmUi.editingCustomSquad = null
+                swarmUi.showCustomSquadsSheet = true
             }
         )
     }
-    if (!showSettings && showAgentSettingsSheet) {
-        val effectiveNotificationWarning = swarmNotificationWarning ?: if (
-            swarmConfig.backgroundRunServiceEnabled && !SwarmForegroundService.canPostNotifications(appContext)
+    if (!showSettings && swarmUi.showAgentSettingsSheet) {
+        val effectiveNotificationWarning = swarmUi.swarmNotificationWarning ?: if (
+            swarmUi.swarmConfig.backgroundRunServiceEnabled && !SwarmForegroundService.canPostNotifications(appContext)
         ) {
             "Notifications are disabled in Android Settings. Re-enable them for Background Swarm Runs."
         } else null
         SwarmSettingsSheet(
-            config = swarmConfig, customSafetySettings = customAgentSafetySettings,
-            availableModels = availableSwarmModels, activeChatModelId = selectedModelId,
-            readyKeysCount = swarmReadyKeysCount,
+            config = swarmUi.swarmConfig, customSafetySettings = swarmUi.customAgentSafetySettings,
+            availableModels = swarmUi.availableSwarmModels, activeChatModelId = selectedModelId,
+            readyKeysCount = swarmUi.swarmReadyKeysCount,
             onUpdateConfig = updateSwarmConfig,
             onUpdateCustomSafetySettings = { updated ->
-                customAgentSafetySettings = updated
+                swarmUi.customAgentSafetySettings = updated
                 scope.launch(Dispatchers.IO) { runCatching { swarmPreferencesStore.saveCustomSafetySettings(updated) } }
             },
             onResetDefaults = {
                 val defaults = SwarmConfig()
-                swarmConfigPersistFlow.value = null
-                swarmConfig = defaults
-                customAgentSafetySettings = emptyList<ModelSafetySetting>()
-                swarmNotificationWarning = null
+                swarmUi.swarmConfigPersistFlow.value = null
+                swarmUi.swarmConfig = defaults
+                swarmUi.customAgentSafetySettings = emptyList<ModelSafetySetting>()
+                swarmUi.swarmNotificationWarning = null
                 if (!isSwarmRunning) SwarmForegroundService.stopSafely(appContext)
                 scope.launch {
                     withContext(NonCancellable + Dispatchers.IO) {
@@ -4958,10 +4958,10 @@ fun MyAiApp(
             },
             onOpenApiPoolSettings = {
                 settingsInitialTab = SettingsTab.API_QUOTA
-                showAgentSettingsSheet = false
+                swarmUi.showAgentSettingsSheet = false
                 showSettings = true
             },
-            onDismiss = { showAgentSettingsSheet = false },
+            onDismiss = { swarmUi.showAgentSettingsSheet = false },
             notificationPermissionWarning = effectiveNotificationWarning,
             onOpenNotificationSettings = {
                 runCatching {
@@ -4970,30 +4970,30 @@ fun MyAiApp(
             },
             onToggleBackgroundRunService = { enabled ->
                 if (!enabled) {
-                    swarmNotificationWarning = null
-                    updateSwarmConfig(swarmConfig.copy(backgroundRunServiceEnabled = false))
+                    swarmUi.swarmNotificationWarning = null
+                    updateSwarmConfig(swarmUi.swarmConfig.copy(backgroundRunServiceEnabled = false))
                     if (!isSwarmRunning) SwarmForegroundService.stopSafely(appContext)
                 } else if (SwarmForegroundService.canPostNotifications(appContext)) {
-                    swarmNotificationWarning = null
-                    updateSwarmConfig(swarmConfig.copy(backgroundRunServiceEnabled = true))
+                    swarmUi.swarmNotificationWarning = null
+                    updateSwarmConfig(swarmUi.swarmConfig.copy(backgroundRunServiceEnabled = true))
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 } else {
-                    swarmNotificationWarning = null
-                    updateSwarmConfig(swarmConfig.copy(backgroundRunServiceEnabled = true))
+                    swarmUi.swarmNotificationWarning = null
+                    updateSwarmConfig(swarmUi.swarmConfig.copy(backgroundRunServiceEnabled = true))
                 }
             }
         )
     }
-    if (!showSettings) inspectedSwarmTrace?.let { trace ->
+    if (!showSettings) swarmUi.inspectedSwarmTrace?.let { trace ->
         SwarmTraceViewerSheet(trace = trace, onOpenUrl = openSafeExternalUrl,
-            onDismiss = { inspectedSwarmTrace = null })
+            onDismiss = { swarmUi.inspectedSwarmTrace = null })
     }
 
     if (!showSettings) generationOwner.pendingSwarmRegenerateChoice.value?.let { choice ->
         SwarmRegenerateChoiceDialog(
             trace = choice.trace,
-            swarmReadyKeysCount = swarmReadyKeysCount,
+            swarmReadyKeysCount = swarmUi.swarmReadyKeysCount,
             canRegenerateInChat = selectedAccountId != null && !isSending && !isPreparingSend && !isSwarmRunning && !isForking,
             onRegenerateWithSwarm = {
                 generationOwner.dismissSwarmRegenerateChoice()
@@ -5168,8 +5168,8 @@ fun MyAiApp(
                             draft = ""
                             selectedImages = emptyList<StoredGeminiImage>()
                             selectedDocuments = emptyList<StoredGeminiDocument>()
-                            agentAttachedDocuments = emptyList()
-                            agentDocumentError = null
+                            swarmUi.agentAttachedDocuments = emptyList()
+                            swarmUi.agentDocumentError = null
                             editingMessageId = null
                             editingOriginalImageNames = emptySet()
                             editingOriginalDocumentNames = emptySet()
@@ -5205,8 +5205,8 @@ fun MyAiApp(
                                     runCatching { swarmBlackBoxStore.deleteTracesForConversation(deletingId) }
                                 }
                                 if (deletingId == selectedConversationId) {
-                                    inspectedSwarmTrace = null
-                                    conversationSwarmTraces = emptyMap<String, SwarmRunTrace>()
+                                    swarmUi.inspectedSwarmTrace = null
+                                    swarmUi.conversationSwarmTraces = emptyMap<String, SwarmRunTrace>()
                                 }
                             }
                         )
