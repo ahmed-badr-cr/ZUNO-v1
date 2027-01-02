@@ -1858,7 +1858,7 @@ fun MyAiApp(
 
     fun requestCloseSettings() {
         if (hasUnsavedModelChanges) {
-            showDiscardModelChangesDialog = true
+            poolHealthUi.showDiscardModelChangesDialog = true
         } else {
             stopSettingsTtsPreview()
             showSettings = false
@@ -1895,7 +1895,7 @@ fun MyAiApp(
         if (!showSettings) {
             stopSettingsTtsPreview()
             ttsPreviewError = null
-            showDiscardModelChangesDialog = false
+            poolHealthUi.showDiscardModelChangesDialog = false
         }
     }
 
