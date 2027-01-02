@@ -274,10 +274,10 @@ internal fun extractZipCodeArchive(
                 truncationReason = "Archive scan stopped at the safety entry limit ($MAX_ZIP_SCANNED_ENTRIES entries)."
                 break
             }
-            val name = entry.name.replace('\\\\', '/')
+            val name = entry.name.replace('\\', '/')
             val lower = name.lowercase()
             val extension = name.substringAfterLast('.', "").lowercase()
-            val unsafe = name.contains("..") || name.startsWith("/") || name.startsWith("\\\\") ||
+            val unsafe = name.contains("..") || name.startsWith("/") || name.startsWith("\\") ||
                 listOf(".git/", "build/", "node_modules/", "__macosx/").any { lower.contains(it) }
             val kind = classifyAgentDocumentKind(name, null)
             if (entry.isDirectory || unsafe || extension in binaryExtensions || (kind != AgentDocumentKind.CODE && kind != AgentDocumentKind.TEXT)) {
