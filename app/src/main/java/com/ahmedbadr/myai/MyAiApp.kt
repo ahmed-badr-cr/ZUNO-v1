@@ -3827,14 +3827,14 @@ fun MyAiApp(
                                             workspaceWorldName = WorkspaceWorld.AGENT.name
                                             generationOwner.retrySwarmFromPersistedRecord(
                                                 record = record,
-                                                baseConfig = swarmConfig,
+                                                baseConfig = swarmUi.swarmConfig,
                                                 accounts = accounts,
                                                 preferredAccountId = selectedAccountId,
                                                 activeChatModelId = selectedModelId,
                                                 recentChatTurns = emptyList(),
                                                 chatSystemInstruction = currentModelSettings?.systemInstruction.orEmpty(),
                                                 chatSafetySettings = currentModelSettings?.safetySettings.orEmpty(),
-                                                customAgentSafetySettings = customAgentSafetySettings
+                                                customAgentSafetySettings = swarmUi.customAgentSafetySettings
                                             )
                                         }
                                     )
@@ -3872,8 +3872,8 @@ fun MyAiApp(
                             showSwarmJudgeStream = showSwarmJudgeStream,
                             showSwarmPartialBanner = showSwarmPartialBanner
                         )
-                        escalateTargetMessageId?.let { targetId ->
-                            val targetTrace = conversationSwarmTraces[targetId]
+                        swarmUi.escalateTargetMessageId?.let { targetId ->
+                            val targetTrace = swarmUi.conversationSwarmTraces[targetId]
                             val targetReplyAgentLabel = targetTrace?.let {
                                 formatSwarmRecipeDisplayLabel(it.recipe, it.customSquadName)
                             }
@@ -3887,35 +3887,35 @@ fun MyAiApp(
                                 targetReplyPreview = preview?.targetReplyPreview.orEmpty(),
                                 priorTurnsCount = preview?.priorContextTurns?.size ?: 0,
                                 defaultRecipe = defaultRecipe,
-                                canLaunch = canLaunchSwarmNow && swarmReadyKeysCount > 0,
-                                availableCustomSquads = customSquads,
-                                defaultCustomSquadId = activeCustomSquad.id,
+                                canLaunch = canLaunchSwarmNow && swarmUi.swarmReadyKeysCount > 0,
+                                availableCustomSquads = swarmUi.customSquads,
+                                defaultCustomSquadId = swarmUi.activeCustomSquad.id,
                                 targetReplyFullText = preview?.targetReplyFullText.orEmpty(),
                                 targetReplyAgentLabel = targetReplyAgentLabel,
-                                readyKeysCount = swarmReadyKeysCount,
-                                onDismiss = { escalateTargetMessageId = null },
+                                readyKeysCount = swarmUi.swarmReadyKeysCount,
+                                onDismiss = { swarmUi.escalateTargetMessageId = null },
                                 onLaunch = { chosenRecipe, focusNote, chosenSquad ->
                                     val effectiveSquad = if (chosenRecipe == SwarmRecipe.CUSTOM_SQUAD) {
-                                        chosenSquad ?: activeCustomSquad
+                                        chosenSquad ?: swarmUi.activeCustomSquad
                                     } else null
                                     val payload = buildEscalationPayload(
                                         messages, targetId, chosenRecipe, focusNote, customSquad = effectiveSquad
                                     )
                                     if (payload == null) {
-                                        escalateTargetMessageId = null
+                                        swarmUi.escalateTargetMessageId = null
                                         Toast.makeText(context, "The selected assistant reply is no longer available.", Toast.LENGTH_SHORT).show()
-                                    } else if (swarmReadyKeysCount <= 0) {
+                                    } else if (swarmUi.swarmReadyKeysCount <= 0) {
                                         Toast.makeText(context, "No ready API keys available for Agent Swarm.", Toast.LENGTH_SHORT).show()
                                     } else if (!canLaunchSwarmNow) {
                                         Toast.makeText(context, "Agent Swarm is currently unavailable.", Toast.LENGTH_SHORT).show()
                                     } else {
-                                        escalateTargetMessageId = null
+                                        swarmUi.escalateTargetMessageId = null
                                         generationOwner.startSwarmRun(
                                             conversationId = selectedConversationId,
                                             query = payload.engineQuery,
-                                            config = swarmConfig.copy(
+                                            config = swarmUi.swarmConfig.copy(
                                                 recipe = chosenRecipe,
-                                                selectedCustomSquadId = effectiveSquad?.id ?: swarmConfig.selectedCustomSquadId
+                                                selectedCustomSquadId = effectiveSquad?.id ?: swarmUi.swarmConfig.selectedCustomSquadId
                                             ),
                                             accounts = accounts,
                                             preferredAccountId = selectedAccountId,
@@ -3923,7 +3923,7 @@ fun MyAiApp(
                                             recentChatTurns = payload.priorContextTurns,
                                             chatSystemInstruction = currentModelSettings?.systemInstruction.orEmpty(),
                                             chatSafetySettings = currentModelSettings?.safetySettings.orEmpty(),
-                                            customAgentSafetySettings = customAgentSafetySettings,
+                                            customAgentSafetySettings = swarmUi.customAgentSafetySettings,
                                             onConversationCreated = { newId -> selectedConversationId = newId },
                                             persistedUserContent = payload.persistedUserContent,
                                             customSquad = effectiveSquad,
@@ -3945,16 +3945,16 @@ fun MyAiApp(
                                 subtitle = export.subtitle,
                                 hasTrace = export.hasTrace,
                                 traceCount = export.traceCount,
-                                isBusy = markdownExportLoading,
+                                isBusy = swarmUi.markdownExportLoading,
                                 onDismiss = { pendingMarkdownExport = null },
                                 onSaveFile = { includeTrace ->
-                                    pendingMarkdownSaveContent = if (includeTrace) export.markdownWithTrace else export.markdownWithoutTrace
+                                    swarmUi.pendingMarkdownSaveContent = if (includeTrace) export.markdownWithTrace else export.markdownWithoutTrace
                                     pendingMarkdownExport = null
                                     markdownExportLauncher.launch(export.fileName)
                                 },
                                 onShareFile = { includeTrace ->
-                                    if (!markdownExportLoading) {
-                                        markdownExportLoading = true
+                                    if (!swarmUi.markdownExportLoading) {
+                                        swarmUi.markdownExportLoading = true
                                         val content = if (includeTrace) export.markdownWithTrace else export.markdownWithoutTrace
                                         pendingMarkdownExport = null
                                         scope.launch {
@@ -3966,7 +3966,7 @@ fun MyAiApp(
                                             }.onFailure { error ->
                                                 Toast.makeText(context, error.message ?: "Unable to share Markdown file.", Toast.LENGTH_LONG).show()
                                             }
-                                            markdownExportLoading = false
+                                            swarmUi.markdownExportLoading = false
                                         }
                                     }
                                 }
@@ -4037,7 +4037,7 @@ fun MyAiApp(
                                             onAddImage = { composerToolsExpanded = false; imagePicker.launch(arrayOf("image/jpeg", "image/png", "image/webp", "image/heic", "image/heif")) },
                                             isAgentWorld = workspaceWorld == WorkspaceWorld.AGENT,
                                             activeAgentRecipe = effectiveAgentRecipe,
-                                            activeCustomSquad = activeCustomSquad
+                                            activeCustomSquad = swarmUi.activeCustomSquad
                                         )
                                     }
                                 }
@@ -4078,7 +4078,7 @@ fun MyAiApp(
                                         },
                                         onRegenerate = {
                                             if (!isSwarmRunning && !isSending && !isPreparingSend) {
-                                                val swarmTrace = conversationSwarmTraces[message.id]
+                                                val swarmTrace = swarmUi.conversationSwarmTraces[message.id]
                                                 if (swarmTrace != null) {
                                                     previousUserMessage?.let { userMsg ->
                                                         generationOwner.requestSwarmRegenerateChoice(userMsg, message.id, swarmTrace)
@@ -4121,13 +4121,13 @@ fun MyAiApp(
                                         isActiveSearchMatch = message.id == activeSearchMatchMessageId || message.id == highlightedMessageId,
                                         documentStore = documentStore,
                                         highlightQuery = if (inChatSearchOpen) inChatSearchQuery else "",
-                                         hasSwarmTrace = message.role != "user" && conversationSwarmTraces.containsKey(message.id),
-                                         onInspectSwarm = { conversationSwarmTraces[message.id]?.let { inspectedSwarmTrace = it } },
+                                         hasSwarmTrace = message.role != "user" && swarmUi.conversationSwarmTraces.containsKey(message.id),
+                                         onInspectSwarm = { swarmUi.conversationSwarmTraces[message.id]?.let { swarmUi.inspectedSwarmTrace = it } },
                                         canEscalateToAgent = canLaunchSwarmNow && message.role != "user" && message.content.isNotBlank(),
-                                        onEscalateToAgent = { escalateTargetMessageId = message.id },
+                                        onEscalateToAgent = { swarmUi.escalateTargetMessageId = message.id },
                                         onExportMarkdown = {
                                             val title = conversationList.firstOrNull { it.id == message.conversationId }?.title
-                                            val trace = conversationSwarmTraces[message.id]
+                                            val trace = swarmUi.conversationSwarmTraces[message.id]
                                             pendingMarkdownExport = PendingMarkdownExport(
                                                 fileName = buildSafeMarkdownFileName(title),
                                                 subtitle = "Single assistant message · ${message.modelId.orEmpty().ifBlank { "Chat" }}",
