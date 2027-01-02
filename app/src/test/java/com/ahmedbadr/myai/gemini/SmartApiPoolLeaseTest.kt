@@ -279,4 +279,114 @@ class SmartApiPoolLeaseTest {
         )
         assertEquals(0, fixture.pool.countReadyAccountsForSwarm(accounts, modelId))
     }
+
+    @Test
+    fun acquireHedgeSpareLeaseSkipsMinuteSaturatedAccountsAndRespectsPrimarySpareFloor() {
+        val fixture = Fixture()
+        val primary = fixture.account("primary", default = true)
+        val saturatedSpare = fixture.account("saturatedSpare")
+        val coolSpare = fixture.account("coolSpare")
+        val coolSpare2 = fixture.account("coolSpare2")
+        val modelId = "custom-hedge-model"
+        val accounts = listOf(primary, saturatedSpare)
+        val usage = mutableMapOf(
+            "primary" to fixture.usage(),
+            "saturatedSpare" to fixture.usage(requestsLastMinute = 5)
+        )
+
+        assertNull(
+            fixture.pool.acquireHedgeSpareLease(
+                accounts, modelId, "hedge", "run",
+                usageByAccountId = usage,
+                excludedAccountIds = setOf("primary"),
+                dailyLimit = null, rpmLimit = 5, tpmLimit = null,
+                minPrimarySpareAfterAcquire = 0
+            )
+        )
+
+        usage["coolSpare"] = fixture.usage()
+        val threeAccounts = accounts + coolSpare
+        assertNull(
+            fixture.pool.acquireHedgeSpareLease(
+                threeAccounts, modelId, "hedge", "run",
+                usageByAccountId = usage,
+                excludedAccountIds = setOf("primary"),
+                dailyLimit = null, rpmLimit = 5, tpmLimit = null,
+                minPrimarySpareAfterAcquire = 1
+            )
+        )
+
+        usage["coolSpare2"] = fixture.usage()
+        val acquired = fixture.pool.acquireHedgeSpareLease(
+            threeAccounts + coolSpare2, modelId, "hedge", "run",
+            usageByAccountId = usage,
+            excludedAccountIds = setOf("primary"),
+            dailyLimit = null, rpmLimit = 5, tpmLimit = null,
+            minPrimarySpareAfterAcquire = 1
+        )
+        assertTrue(acquired?.account?.id in setOf("coolSpare", "coolSpare2"))
+        assertFalse(acquired?.account?.id == "saturatedSpare")
+    }
+
+    @Test
+    fun streamingJudgeLeaseTtlExceedsStreamReadTimeoutAndStaysActivePastDefaultTtl() {
+        val fixture = Fixture()
+        val modelId = "custom-streaming-judge"
+        val account = fixture.account("only")
+        assertEquals(210_000L, SmartApiPool.STREAMING_JUDGE_LEASE_TTL_MILLIS)
+        assertTrue(SmartApiPool.STREAMING_JUDGE_LEASE_TTL_MILLIS > 180_000L)
+
+        fixture.pool.acquireFairShareLease(
+            listOf(account), modelId, "judge", "stream-run",
+            leaseTtlMillis = SmartApiPool.STREAMING_JUDGE_LEASE_TTL_MILLIS,
+            dailyLimit = null, rpmLimit = null, tpmLimit = null
+        )
+        fixture.nowMillis += 150_000L
+        assertEquals(1, fixture.pool.activeLeaseCount(modelId))
+        fixture.nowMillis += 61_000L
+        assertEquals(0, fixture.pool.activeLeaseCount(modelId))
+    }
+
+    @Test
+    fun countSwarmReadinessReportsLocallyExhaustedTierAndRecoversAfterCooldownReset() {
+        val fixture = Fixture()
+        val modelId = "custom-readiness-model"
+        val a1 = fixture.account("a1", default = true)
+        val a2 = fixture.account("a2")
+        val accounts = listOf(a1, a2)
+        val usage = mapOf(
+            "a1" to fixture.usage(requestsToday = 20),
+            "a2" to fixture.usage(requestsToday = 20)
+        )
+
+        val soft = fixture.pool.countSwarmReadiness(
+            accounts, modelId, usageByAccountId = usage,
+            reservePolicy = PoolReservePolicy.SOFT,
+            dailyLimit = 20, rpmLimit = null, tpmLimit = null
+        )
+        assertEquals(2, soft.readyCount)
+        assertEquals(0, soft.primaryCount)
+        assertEquals(0, soft.reserveCount)
+        assertEquals(2, soft.locallyExhaustedCount)
+        assertTrue(soft.allReadyAreLocallyExhausted)
+
+        val strict = fixture.pool.countSwarmReadiness(
+            accounts, modelId, usageByAccountId = usage,
+            reservePolicy = PoolReservePolicy.STRICT,
+            dailyLimit = 20, rpmLimit = null, tpmLimit = null
+        )
+        assertEquals(0, strict.readyCount)
+        assertFalse(strict.allReadyAreLocallyExhausted)
+
+        fixture.pool.setEnabled(false)
+        fixture.pool.recordFailure(a1.id, modelId, httpStatus = 429)
+        assertEquals(0, fixture.pool.countSwarmReadiness(
+            accounts, modelId, dailyLimit = 20, rpmLimit = null, tpmLimit = null
+        ).readyCount)
+        assertTrue(fixture.pool.clearCooldowns(a1.id))
+        assertEquals(1, fixture.pool.countSwarmReadiness(
+            accounts, modelId, dailyLimit = 20, rpmLimit = null, tpmLimit = null
+        ).readyCount)
+    }
+
 }
