@@ -3719,6 +3719,10 @@ fun MyAiApp(
                                 liveVoiceSession == null && !isLiveVoiceConnecting,
                             onOpenDrawer = { scope.launch { drawerState.open() } },
                             onOpenSettings = { showSettings = true },
+                            onOpenApiPoolSettings = {
+                                settingsInitialTab = SettingsTab.API_QUOTA
+                                showSettings = true
+                            },
                             showNewChatAction = shouldShowTopBarNewChatAction(messageCount = messages.size, streamingText = streamingText, isSending = isSending, isSwarmRunning = isSwarmRunning),
                             onNewChat = { startNewChat(closeDrawer = false) },
                             showInChatSearchAction = messages.isNotEmpty(),
@@ -3885,9 +3889,28 @@ fun MyAiApp(
                         }
 
                         val showStreaming = streamingText.isNotEmpty() || isSending
-                        val totalChatItems = chatTotalLazyItemCount(messages.size, showWelcome, showStreaming, hasCompactionDivider = hasCompactionDivider)
+                        val showSwarmRadar = isSwarmRunning &&
+                            (swarmState.conversationId.isEmpty() || swarmState.conversationId == selectedConversationId)
+                        val showSwarmJudgeStream = showSwarmRadar && swarmState.streamingJudgeText.isNotBlank()
+                        val showSwarmPartialBanner = !isSwarmRunning && pendingSwarmPartial != null &&
+                            pendingSwarmPartial.conversationId == selectedConversationId
+                        val totalChatItems = chatTotalLazyItemCount(
+                            messageCount = messages.size,
+                            showWelcome = showWelcome,
+                            showStreaming = showStreaming,
+                            hasCompactionDivider = hasCompactionDivider,
+                            showSwarmRadar = showSwarmRadar,
+                            showSwarmJudgeStream = showSwarmJudgeStream,
+                            showSwarmPartialBanner = showSwarmPartialBanner
+                        )
                         val bottomChatItemIndex = resolveChatBottomItemIndex(
-                            messages.size, showWelcome, showStreaming, hasCompactionDivider = hasCompactionDivider
+                            messageCount = messages.size,
+                            showWelcome = showWelcome,
+                            showStreaming = showStreaming,
+                            hasCompactionDivider = hasCompactionDivider,
+                            showSwarmRadar = showSwarmRadar,
+                            showSwarmJudgeStream = showSwarmJudgeStream,
+                            showSwarmPartialBanner = showSwarmPartialBanner
                         )
                         escalateTargetMessageId?.let { targetId ->
                             val targetTrace = conversationSwarmTraces[targetId]
@@ -4010,8 +4033,8 @@ fun MyAiApp(
                         }
                         val latestIsUserDragging by rememberUpdatedState(isUserDragging)
                         val latestShowJumpToBottom by rememberUpdatedState(showJumpToBottom)
-                        LaunchedEffect(isSending) {
-                            if (isSending) autoFollowStreaming = true
+                        LaunchedEffect(isSending, isSwarmRunning) {
+                            if (isSending || isSwarmRunning) autoFollowStreaming = true
                         }
                         LaunchedEffect(listState, selectedConversationId) {
                             snapshotFlow {
@@ -4176,8 +4199,6 @@ fun MyAiApp(
                                         )
                                     }
                                 }
-                                val showSwarmRadar = isSwarmRunning &&
-                                    (swarmState.conversationId.isEmpty() || swarmState.conversationId == selectedConversationId)
                                 if (showSwarmRadar) {
                                     item(key = "swarm-live-radar", contentType = "swarm-live-radar") {
                                         SwarmLiveRadarCard(
@@ -4192,16 +4213,14 @@ fun MyAiApp(
                                             onCancelPlan = { generationOwner.cancelPendingPlan() }
                                         )
                                     }
-                                    if (swarmState.streamingJudgeText.isNotBlank()) {
+                                }
+                                if (showSwarmJudgeStream) {
                                         item(key = "swarm-judge-stream", contentType = "streaming-response") {
                                             StreamingBubble(text = swarmState.streamingJudgeText, isStreaming = true,
                                                 isSaved = false, grounding = null, onOpenUrl = openSafeExternalUrl)
                                         }
                                     }
-                                }
-                                if (!isSwarmRunning && pendingSwarmPartial != null &&
-                                    pendingSwarmPartial.conversationId == selectedConversationId
-                                ) {
+                                if (showSwarmPartialBanner) {
                                     item(key = "swarm-partial-banner", contentType = "swarm-partial-banner") {
                                         val canRetryInMemory = pendingSwarmRetry?.conversationId == selectedConversationId
                                         val persistedForBanner = generationOwner.persistedSwarmRetry.value?.takeIf {
@@ -4260,8 +4279,9 @@ fun MyAiApp(
                             }
                             if (!showWelcome) { ZunoComposerBottomFade(modifier = Modifier.align(Alignment.BottomCenter)) }
                         }
+                        val isActivelyFollowingLiveOutput = showStreaming || showSwarmRadar || showSwarmJudgeStream
                         LaunchedEffect(
-                            showStreaming,
+                            isActivelyFollowingLiveOutput,
                             autoFollowStreaming,
                             inChatSearchOpen,
                             pendingJumpMessageId != null,
@@ -4269,14 +4289,22 @@ fun MyAiApp(
                             bottomChatItemIndex
                         ) {
                             if (shouldAutoFollowStreaming(
-                                    isStreamingOrSending = showStreaming,
+                                    isStreamingOrSending = isActivelyFollowingLiveOutput,
                                     autoFollowEnabled = autoFollowStreaming,
                                     inChatSearchOpen = inChatSearchOpen,
                                     hasPendingJump = pendingJumpMessageId != null,
                                     hasHighlightedMessage = highlightedMessageId != null
                                 ) && bottomChatItemIndex != null
                             ) {
-                                snapshotFlow { streamingText.length }
+                                snapshotFlow {
+                                    listOf(
+                                        streamingText.length,
+                                        swarmState.phase.ordinal,
+                                        swarmState.lanes.size,
+                                        swarmState.streamingJudgeText.length,
+                                        if (showSwarmRadar) 1 else 0
+                                    )
+                                }
                                     .distinctUntilChanged()
                                     .collect {
                                         delay(80)
@@ -4692,6 +4720,11 @@ fun MyAiApp(
                                 onOpenCustomSquads = { showCustomSquadsSheet = true },
                                 preFlightEstimate = preFlight, isSwarmRunning = isSwarmRunning,
                                 canLaunchSwarm = canLaunchSwarmNow && swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true) && !isExtractingAgentDocument,
+                                readinessBlockingReason = if (swarmReadiness != null && !swarmReadiness.isLaunchable) swarmReadiness.blockingReason else null,
+                                onOpenApiPoolSettings = {
+                                    settingsInitialTab = SettingsTab.API_QUOTA
+                                    showSettings = true
+                                },
                                 attachedDocuments = agentAttachedDocuments,
                                 isExtractingDocument = isExtractingAgentDocument,
                                 documentIntakeError = agentDocumentError,
