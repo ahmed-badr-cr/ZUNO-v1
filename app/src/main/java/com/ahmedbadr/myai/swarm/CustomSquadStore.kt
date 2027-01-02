@@ -7,6 +7,11 @@ import java.util.UUID
 
 internal const val MIN_CUSTOM_SQUAD_MEMBERS = 2
 internal const val MAX_CUSTOM_SQUAD_MEMBERS = 5
+internal const val MAX_USER_CUSTOM_SQUADS = 30
+
+internal class CustomSquadLimitReachedException(
+    val maxCount: Int = MAX_USER_CUSTOM_SQUADS
+) : IllegalStateException("You can save up to $maxCount custom squads. Delete an older squad to create a new one.")
 internal const val SQUAD_TEMP_FOCUSED = 0.20
 internal const val SQUAD_TEMP_BALANCED = 0.45
 internal const val SQUAD_TEMP_CREATIVE = 0.75
@@ -199,23 +204,35 @@ internal class CustomSquadStore internal constructor(
         val saved = sanitized.copy(id = id, isBuiltIn = false)
         val squads = loadUserSquadsLocked().toMutableList()
         val index = squads.indexOfFirst { it.id == saved.id }
-        if (index >= 0) squads[index] = saved else squads += saved
+        if (index >= 0) {
+            squads[index] = saved
+        } else {
+            if (squads.size >= MAX_USER_CUSTOM_SQUADS) {
+                throw CustomSquadLimitReachedException(MAX_USER_CUSTOM_SQUADS)
+            }
+            squads += saved
+        }
         persistLocked(squads)
         saved
     }
 
-    fun cloneSquad(
+    fun createCloneDraft(
         source: CustomSquad,
         newId: String = UUID.randomUUID().toString()
-    ): CustomSquad {
-        val copy = source.copy(
+    ): CustomSquad = sanitizeCustomSquad(
+        source.copy(
             id = newId,
             name = "${source.name.trim()} (Copy)".take(48),
             members = source.members.map { it.copy(id = UUID.randomUUID().toString()) },
             isBuiltIn = false
-        )
-        return upsertUserSquad(copy)
-    }
+        ),
+        forceUserOwned = true
+    )
+
+    fun cloneSquad(
+        source: CustomSquad,
+        newId: String = UUID.randomUUID().toString()
+    ): CustomSquad = upsertUserSquad(createCloneDraft(source, newId))
 
     fun deleteUserSquad(squadId: String): Boolean = synchronized(lock) {
         if (squadId in builtInIds) return@synchronized false
