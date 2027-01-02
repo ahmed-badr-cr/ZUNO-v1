@@ -1,5 +1,6 @@
 package com.ahmedbadr.myai
 
+import com.ahmedbadr.myai.swarm.SwarmPreFlightEstimate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -72,4 +73,52 @@ class ZunoStage2ChatShellTest {
         assertTrue(state.showStart)
         assertFalse(state.showEnd)
     }
+
+@Test
+    fun adaptiveAgentChipSizingHelpers_scaleFor597dpAndWideScreensWhileProtectingCompactPhones() {
+        assertEquals(11, resolveAdaptiveSquadChipMaxChars(360))
+        assertEquals(11, resolveAdaptiveSquadChipMaxChars(459))
+        assertEquals(140, resolveAdaptiveDocumentChipMaxWidthDp(360))
+        assertEquals(140, resolveAdaptiveDocumentChipMaxWidthDp(459))
+
+        assertEquals(18, resolveAdaptiveSquadChipMaxChars(ADAPTIVE_WIDE_PHONE_THRESHOLD_DP))
+        assertEquals(18, resolveAdaptiveSquadChipMaxChars(597))
+        assertEquals(220, resolveAdaptiveDocumentChipMaxWidthDp(ADAPTIVE_WIDE_PHONE_THRESHOLD_DP))
+        assertEquals(220, resolveAdaptiveDocumentChipMaxWidthDp(597))
+
+        val wideLabel = abbreviateSquadChipLabel(
+            "Product Architecture", resolveAdaptiveSquadChipMaxChars(597)
+        )
+        val compactLabel = abbreviateSquadChipLabel(
+            "Product Architecture", resolveAdaptiveSquadChipMaxChars(392)
+        )
+        assertTrue(wideLabel.length > compactLabel.length)
+        assertTrue(wideLabel.length <= 18)
+        assertTrue(compactLabel.length <= 11)
+        assertTrue(wideLabel.endsWith("…"))
+        assertTrue(compactLabel.endsWith("…"))
+    }
+
+    @Test
+    fun formatAgentTopBarTelemetry_surfacesZeroReadyKeysAndHealthyEstimateCleanly() {
+        val zeroKeysEstimate = SwarmPreFlightEstimate(
+            estimatedCalls = 4,
+            maxParallelLanes = 1,
+            plannedAngles = 2,
+            readyKeysCount = 0
+        )
+        assertEquals("No keys ready", formatAgentTopBarTelemetry(zeroKeysEstimate))
+
+        val healthyEstimate = SwarmPreFlightEstimate(
+            estimatedCalls = 6,
+            maxParallelLanes = 4,
+            plannedAngles = 3,
+            readyKeysCount = 4
+        )
+        assertEquals(
+            "~6 calls · 4x · 4 keys",
+            formatAgentTopBarTelemetry(healthyEstimate)
+        )
+    }
+
 }
