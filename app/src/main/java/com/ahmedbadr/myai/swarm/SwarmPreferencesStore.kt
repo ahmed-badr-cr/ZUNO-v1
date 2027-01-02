@@ -68,7 +68,7 @@ internal class SwarmPreferencesStore internal constructor(private val store: Swa
                 reserveFraction = json.optDouble("reserveFraction", 0.15).coerceIn(0.0, 0.5),
                 safetyMode = enumValue(json.optNullableString("safetyMode"), SwarmSafetyMode.MATCH_CHAT),
                 judgeStyleMode = enumValue(json.optNullableString("judgeStyleMode"), SwarmJudgeStyleMode.CLEAN_NEUTRAL),
-                customJudgeInstruction = json.optString("customJudgeInstruction", ""),
+                customJudgeInstruction = json.optString("customJudgeInstruction", "").take(SWARM_MAX_CUSTOM_JUDGE_INSTRUCTION_CHARS),
                 oneShotReturnToChat = json.optBoolean("oneShotReturnToChat", false),
                 requirePlanApproval = json.optBoolean("requirePlanApproval", false),
                 selectedCustomSquadId = json.optNullableString("selectedCustomSquadId"),
@@ -79,7 +79,11 @@ internal class SwarmPreferencesStore internal constructor(private val store: Swa
                 deepResearchAngleCountOverride = deepResearchAngleOverride,
                 deepResearchVerificationEnabled = json.optBoolean("deepResearchVerificationEnabled", true),
                 bestOfNContestantCountOverride = bestOfNCountOverride,
-                includeRecentChatContext = json.optBoolean("includeRecentChatContext", true)
+                includeRecentChatContext = json.optBoolean("includeRecentChatContext", true),
+                workerThinkingBudgetOverride = if (!json.has("workerThinkingBudgetOverride") || json.isNull("workerThinkingBudgetOverride")) null else json.optInt("workerThinkingBudgetOverride", 0).coerceIn(0, 65_536),
+                judgeThinkingBudgetOverride = if (!json.has("judgeThinkingBudgetOverride") || json.isNull("judgeThinkingBudgetOverride")) null else json.optInt("judgeThinkingBudgetOverride", 0).coerceIn(0, 65_536),
+                workerTemperatureOverride = if (!json.has("workerTemperatureOverride") || json.isNull("workerTemperatureOverride")) null else json.optDouble("workerTemperatureOverride", Double.NaN).takeIf { !it.isNaN() && !it.isInfinite() }?.coerceIn(0.0, 2.0),
+                judgeTemperatureOverride = if (!json.has("judgeTemperatureOverride") || json.isNull("judgeTemperatureOverride")) null else json.optDouble("judgeTemperatureOverride", Double.NaN).takeIf { !it.isNaN() && !it.isInfinite() }?.coerceIn(0.0, 2.0)
             )
         }.getOrDefault(SwarmConfig())
     }
@@ -98,7 +102,7 @@ internal class SwarmPreferencesStore internal constructor(private val store: Swa
             put("reserveFraction", config.reserveFraction.coerceIn(0.0, 0.5))
             put("safetyMode", config.safetyMode.name)
             put("judgeStyleMode", config.judgeStyleMode.name)
-            put("customJudgeInstruction", config.customJudgeInstruction)
+            put("customJudgeInstruction", config.customJudgeInstruction.take(SWARM_MAX_CUSTOM_JUDGE_INSTRUCTION_CHARS))
             put("oneShotReturnToChat", config.oneShotReturnToChat)
             put("requirePlanApproval", config.requirePlanApproval)
             put("selectedCustomSquadId", config.selectedCustomSquadId ?: JSONObject.NULL)
@@ -110,6 +114,10 @@ internal class SwarmPreferencesStore internal constructor(private val store: Swa
             put("deepResearchVerificationEnabled", config.deepResearchVerificationEnabled)
             put("bestOfNContestantCountOverride", config.bestOfNContestantCountOverride?.coerceIn(2, 4) ?: JSONObject.NULL)
             put("includeRecentChatContext", config.includeRecentChatContext)
+            put("workerThinkingBudgetOverride", config.workerThinkingBudgetOverride?.coerceIn(0, 65_536) ?: JSONObject.NULL)
+            put("judgeThinkingBudgetOverride", config.judgeThinkingBudgetOverride?.coerceIn(0, 65_536) ?: JSONObject.NULL)
+            put("workerTemperatureOverride", config.workerTemperatureOverride?.takeIf { !it.isNaN() && !it.isInfinite() }?.coerceIn(0.0, 2.0) ?: JSONObject.NULL)
+            put("judgeTemperatureOverride", config.judgeTemperatureOverride?.takeIf { !it.isNaN() && !it.isInfinite() }?.coerceIn(0.0, 2.0) ?: JSONObject.NULL)
         }
         store.putString(configKey, json.toString())
     }
