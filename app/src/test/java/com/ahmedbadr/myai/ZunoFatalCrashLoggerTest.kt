@@ -40,7 +40,7 @@ class ZunoFatalCrashLoggerTest {
     fun redactsProviderAndBearerSecretsButPreservesDiagnostics() {
         val input = "VerifyError: verifier detail at Example.kt:17 " +
             "AIzaSyA12345678901234567890 sk-1234567890abcdef " +
-            "Authorization: Bearer bearerSecretValue123 " +
+            "Authorization: authorizationSecretValue123 Bearer bearerSecretValue123 " +
             "x-goog-api-key: googleSecretValue123 " +
             "https://example.test/path?key=querySecretValue123"
 
@@ -49,6 +49,7 @@ class ZunoFatalCrashLoggerTest {
         assertFalse(redacted.contains("AIzaSyA12345678901234567890"))
         assertFalse(redacted.contains("sk-1234567890abcdef"))
         assertFalse(redacted.contains("bearerSecretValue123"))
+        assertFalse(redacted.contains("authorizationSecretValue123"))
         assertFalse(redacted.contains("googleSecretValue123"))
         assertFalse(redacted.contains("querySecretValue123"))
         assertTrue(redacted.contains("VerifyError: verifier detail at Example.kt:17"))
