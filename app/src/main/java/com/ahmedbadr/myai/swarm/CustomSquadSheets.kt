@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -104,7 +105,8 @@ internal fun CustomSquadsSheet(
     onEditSquad: (CustomSquad) -> Unit,
     onCloneSquad: (CustomSquad) -> Unit,
     onDeleteSquad: (CustomSquad) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isBusy: Boolean = false
 ) {
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     val userSquads = remember(squads) { squads.filter { !it.isBuiltIn } }
@@ -321,11 +323,12 @@ private fun CustomSquadCard(
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
-                        TextButton(onClick = onClone) { Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp)); Text("Clone", maxLines = 1) }
+                        TextButton(onClick = onClone, enabled = !isBusy) { Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp)); Text("Clone", maxLines = 1) }
                         if (!squad.isBuiltIn) {
                             TextButton(onClick = onEdit) { Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp)); Text("Edit", maxLines = 1) }
                             TextButton(
                                 onClick = onRequestDelete,
+                                enabled = !isBusy,
                                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                             ) { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp)); Text("Delete", maxLines = 1) }
                         }
@@ -376,7 +379,9 @@ private fun MemberPill(label: String) {
 internal fun CustomSquadEditorSheet(
     initialSquad: CustomSquad?,
     onSave: (CustomSquad) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    workerSupportsSampling: Boolean = false,
+    isSaving: Boolean = false
 ) {
     val draftKey = initialSquad?.id ?: "new"
     var name by remember(draftKey) { mutableStateOf(initialSquad?.name.orEmpty()) }
@@ -384,16 +389,29 @@ internal fun CustomSquadEditorSheet(
     var description by remember(draftKey) { mutableStateOf(initialSquad?.description.orEmpty()) }
     var pattern by remember(draftKey) { mutableStateOf(initialSquad?.pattern ?: CustomSquadPattern.PARALLEL_SPECIALISTS) }
     var judgeInstruction by remember(draftKey) { mutableStateOf(initialSquad?.judgeInstruction.orEmpty()) }
-    var members by remember(draftKey) {
-        mutableStateOf(initialSquad?.members ?: listOf(
+    val initialMembers = remember(draftKey) {
+        initialSquad?.members ?: listOf(
             CustomSquadMember(UUID.randomUUID().toString(), "Specialist 1", "", SQUAD_TEMP_BALANCED),
             CustomSquadMember(UUID.randomUUID().toString(), "Specialist 2", "", SQUAD_TEMP_BALANCED)
-        ))
+        )
+    }
+    var members by remember(draftKey) { mutableStateOf(initialMembers) }
+    var showDiscardConfirm by remember(draftKey) { mutableStateOf(false) }
+    val isDirty = name != initialSquad?.name.orEmpty() ||
+        badge != (initialSquad?.badge ?: "SQUAD") ||
+        description != initialSquad?.description.orEmpty() ||
+        pattern != (initialSquad?.pattern ?: CustomSquadPattern.PARALLEL_SPECIALISTS) ||
+        judgeInstruction != initialSquad?.judgeInstruction.orEmpty() ||
+        members != initialMembers
+    val requestDismiss: () -> Unit = {
+        if (!isSaving) {
+            if (isDirty) showDiscardConfirm = true else onDismiss()
+        }
     }
     val validationHint = resolveSquadEditorValidationHint(name, members)
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
         shape = ZunoBottomSheetDefaults.Shape,
         containerColor = ZunoBottomSheetDefaults.containerColor(),
         contentColor = ZunoBottomSheetDefaults.contentColor(),
@@ -405,7 +423,7 @@ internal fun CustomSquadEditorSheet(
                 subtitle = "Define squad identity, execution pattern, and specialist roles.",
                 icon = Icons.Rounded.AutoAwesome,
                 accentColor = ZunoDesignTokens.AgentAccent,
-                onClose = onDismiss
+                onClose = requestDismiss
             )
             Column(
                 modifier = Modifier.weight(1f, fill = false).fillMaxWidth()
@@ -424,7 +442,8 @@ internal fun CustomSquadEditorSheet(
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 SquadEditorTextField(
                                     value = name, onValueChange = { name = it.take(48) }, label = "Squad Name",
-                                    maxChars = 48, modifier = Modifier.weight(1f), singleLine = true
+                                    maxChars = 48, modifier = Modifier.weight(1f), singleLine = true,
+                                    isError = name.isBlank(), supportingHint = if (name.isBlank()) "Required" else null
                                 )
                                 SquadEditorTextField(
                                     value = badge, onValueChange = { badge = it.take(12) }, label = "Badge",
@@ -436,7 +455,8 @@ internal fun CustomSquadEditorSheet(
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 SquadEditorTextField(
                                     value = name, onValueChange = { name = it.take(48) }, label = "Squad Name",
-                                    maxChars = 48, modifier = Modifier.fillMaxWidth(), singleLine = true
+                                    maxChars = 48, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                                    isError = name.isBlank(), supportingHint = if (name.isBlank()) "Required" else null
                                 )
                                 SquadEditorTextField(
                                     value = badge, onValueChange = { badge = it.take(12) }, label = "Badge",
@@ -478,6 +498,7 @@ internal fun CustomSquadEditorSheet(
                     }
                 }
                 members.forEachIndexed { index, member ->
+                    key(member.id) {
                     ZunoCard(
                         modifier = Modifier.fillMaxWidth(),
                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -523,14 +544,17 @@ internal fun CustomSquadEditorSheet(
                         SquadEditorTextField(
                             value = member.name,
                             onValueChange = { value -> members = members.map { if (it.id == member.id) it.copy(name = value.take(40)) else it } },
-                            label = "Member Name", maxChars = 40, modifier = Modifier.fillMaxWidth(), singleLine = true
+                            label = "Member Name", maxChars = 40, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                            isError = member.name.isBlank(), supportingHint = if (member.name.isBlank()) "Required" else null
                         )
                         SquadEditorTextField(
                             value = member.instruction,
                             onValueChange = { value -> members = members.map { if (it.id == member.id) it.copy(instruction = value.take(1000)) else it } },
                             label = "Member Role Instruction", maxChars = 1000, modifier = Modifier.fillMaxWidth(),
-                            minLines = 2, maxLines = 4
+                            minLines = 2, maxLines = 4,
+                            isError = member.instruction.isBlank(), supportingHint = if (member.instruction.isBlank()) "Required" else null
                         )
+                        if (workerSupportsSampling) {
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
                             listOf("Focused 0.2" to SQUAD_TEMP_FOCUSED,
                                 "Balanced 0.45" to SQUAD_TEMP_BALANCED,
@@ -544,6 +568,8 @@ internal fun CustomSquadEditorSheet(
                                 }
                             }
                         }
+                        }
+                    }
                     }
                 }
                 ZunoSecondaryButton(
@@ -573,11 +599,11 @@ internal fun CustomSquadEditorSheet(
                     )
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ZunoSecondaryButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                    ZunoSecondaryButton(onClick = requestDismiss, enabled = !isSaving, modifier = Modifier.weight(1f)) {
                         Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     ZunoPrimaryButton(
-                        text = "Save Squad",
+                        text = if (isSaving) "Saving..." else "Save Squad",
                         onClick = {
                             onSave(sanitizeCustomSquad(CustomSquad(
                                 id = initialSquad?.id ?: UUID.randomUUID().toString(),
@@ -585,12 +611,31 @@ internal fun CustomSquadEditorSheet(
                                 members = members, judgeInstruction = judgeInstruction, isBuiltIn = false
                             ), forceUserOwned = true))
                         },
-                        enabled = validationHint == null,
+                        enabled = validationHint == null && !isSaving,
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
+    }
+    if (showDiscardConfirm) {
+        com.ahmedbadr.myai.ZunoAlertDialog(
+            onDismissRequest = { showDiscardConfirm = false },
+            title = "Discard unsaved changes?",
+            isDestructive = true,
+            text = { Text("Your unsaved edits to this squad will be lost.") },
+            confirmButton = {
+                com.ahmedbadr.myai.ZunoDialogDestructiveButton("Discard") {
+                    showDiscardConfirm = false
+                    onDismiss()
+                }
+            },
+            dismissButton = {
+                com.ahmedbadr.myai.ZunoDialogCancelButton(text = "Keep Editing") {
+                    showDiscardConfirm = false
+                }
+            }
+        )
     }
 }
 
@@ -604,7 +649,9 @@ private fun SquadEditorTextField(
     singleLine: Boolean = false,
     minLines: Int = 1,
     maxLines: Int = 1,
-    placeholder: String? = null
+    placeholder: String? = null,
+    isError: Boolean = false,
+    supportingHint: String? = null
 ) {
     var focused by remember { mutableStateOf(false) }
     OutlinedTextField(
@@ -616,10 +663,20 @@ private fun SquadEditorTextField(
         singleLine = singleLine,
         minLines = minLines,
         maxLines = maxLines,
+        isError = isError,
         colors = zunoOutlinedTextFieldColors(),
         shape = RoundedCornerShape(14.dp),
         textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-        supportingText = if (focused || value.length >= (maxChars * 4) / 5) {
+        supportingText = if (isError && !supportingHint.isNullOrBlank()) {
+            {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(supportingHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    if (focused || value.length >= (maxChars * 4) / 5) {
+                        Text(formatSquadEditorCharCounter(value.length, maxChars), style = MaterialTheme.typography.labelSmall.tabularNums(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        } else if (focused || value.length >= (maxChars * 4) / 5) {
             { Text(
                 formatSquadEditorCharCounter(value.length, maxChars),
                 modifier = Modifier.fillMaxWidth(),
