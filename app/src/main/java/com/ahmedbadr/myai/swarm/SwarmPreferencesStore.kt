@@ -41,7 +41,7 @@ internal class SwarmPreferencesStore internal constructor(private val store: Swa
             val manualCap = if (!json.has("manualConcurrencyCap") || json.isNull("manualConcurrencyCap")) {
                 null
             } else {
-                json.optInt("manualConcurrencyCap", 1).coerceIn(1, DEFAULT_MOBILE_MAX_CONCURRENCY)
+                json.optInt("manualConcurrencyCap", 1).coerceIn(1, MAX_MANUAL_CONCURRENCY_CAP)
             }
             val deepResearchAngleOverride =
                 if (!json.has("deepResearchAngleCountOverride") || json.isNull("deepResearchAngleCountOverride")) {
@@ -96,7 +96,7 @@ internal class SwarmPreferencesStore internal constructor(private val store: Swa
             put("judgeModelOverrideId", config.judgeModelOverrideId ?: JSONObject.NULL)
             put("workerThinkingTier", config.workerThinkingTier.name)
             put("judgeThinkingTier", config.judgeThinkingTier.name)
-            put("manualConcurrencyCap", config.manualConcurrencyCap ?: JSONObject.NULL)
+            put("manualConcurrencyCap", config.manualConcurrencyCap?.coerceIn(1, MAX_MANUAL_CONCURRENCY_CAP) ?: JSONObject.NULL)
             put("maxCallsPerRun", config.maxCallsPerRun.coerceIn(3, 30))
             put("reserveMode", config.reserveMode.name)
             put("reserveFraction", config.reserveFraction.coerceIn(0.0, 0.5))
