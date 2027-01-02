@@ -29,8 +29,15 @@ internal data class FairShareSelectionResult(
     val selectedAccountId: String?,
     val usedReserveTier: Boolean,
     val eligiblePrimaryCount: Int,
-    val eligibleReserveCount: Int
+    val eligibleReserveCount: Int,
+    val eligibleLocallyExhaustedCount: Int = 0,
+    val usedLocallyExhaustedTier: Boolean = false
 )
+
+internal fun isAccountLocallyDailyExhausted(
+    requestsToday: Int,
+    dailyLimit: Int?
+): Boolean = dailyLimit != null && dailyLimit > 0 && requestsToday >= dailyLimit
 
 internal fun isAccountInChatReserve(
     requestsToday: Int,
@@ -57,10 +64,15 @@ internal fun selectFairShareAccount(
 ): FairShareSelectionResult {
     val available = candidates.filterNot { it.isBlocked || it.isLeasedInFlight }
     val primaryTier = available.filterNot {
-        isAccountInChatReserve(it.requestsToday, it.dailyLimit, reserveFraction)
+        isAccountLocallyDailyExhausted(it.requestsToday, it.dailyLimit) ||
+            isAccountInChatReserve(it.requestsToday, it.dailyLimit, reserveFraction)
     }
     val reserveTier = available.filter {
-        isAccountInChatReserve(it.requestsToday, it.dailyLimit, reserveFraction)
+        !isAccountLocallyDailyExhausted(it.requestsToday, it.dailyLimit) &&
+            isAccountInChatReserve(it.requestsToday, it.dailyLimit, reserveFraction)
+    }
+    val locallyExhaustedTier = available.filter {
+        isAccountLocallyDailyExhausted(it.requestsToday, it.dailyLimit)
     }
     val comparator = compareBy<PoolAccountCandidateMetrics> { isAccountMinuteSaturated(it) }
         .thenBy { it.requestsToday }
@@ -74,20 +86,35 @@ internal fun selectFairShareAccount(
             selectedAccountId = primaryTier.minWith(comparator).accountId,
             usedReserveTier = false,
             eligiblePrimaryCount = primaryTier.size,
-            eligibleReserveCount = reserveTier.size
+            eligibleReserveCount = reserveTier.size,
+            eligibleLocallyExhaustedCount = locallyExhaustedTier.size,
+            usedLocallyExhaustedTier = false
         )
         reservePolicy == PoolReservePolicy.SOFT && reserveTier.isNotEmpty() ->
             FairShareSelectionResult(
                 selectedAccountId = reserveTier.minWith(comparator).accountId,
                 usedReserveTier = true,
-                eligiblePrimaryCount = 0,
-                eligibleReserveCount = reserveTier.size
+                eligiblePrimaryCount = primaryTier.size,
+                eligibleReserveCount = reserveTier.size,
+                eligibleLocallyExhaustedCount = locallyExhaustedTier.size,
+                usedLocallyExhaustedTier = false
+            )
+        reservePolicy == PoolReservePolicy.SOFT && locallyExhaustedTier.isNotEmpty() ->
+            FairShareSelectionResult(
+                selectedAccountId = locallyExhaustedTier.minWith(comparator).accountId,
+                usedReserveTier = true,
+                eligiblePrimaryCount = primaryTier.size,
+                eligibleReserveCount = reserveTier.size,
+                eligibleLocallyExhaustedCount = locallyExhaustedTier.size,
+                usedLocallyExhaustedTier = true
             )
         else -> FairShareSelectionResult(
             selectedAccountId = null,
             usedReserveTier = false,
-            eligiblePrimaryCount = 0,
-            eligibleReserveCount = reserveTier.size
+            eligiblePrimaryCount = primaryTier.size,
+            eligibleReserveCount = reserveTier.size,
+            eligibleLocallyExhaustedCount = locallyExhaustedTier.size,
+            usedLocallyExhaustedTier = false
         )
     }
 }

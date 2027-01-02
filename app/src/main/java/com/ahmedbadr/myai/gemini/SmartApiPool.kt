@@ -69,6 +69,17 @@ internal data class AcquiredApiKeyLease(
     val usedReserveTier: Boolean
 )
 
+internal data class SwarmPoolReadiness(
+    val readyCount: Int,
+    val primaryCount: Int,
+    val reserveCount: Int,
+    val locallyExhaustedCount: Int,
+    val minuteSaturatedCount: Int
+) {
+    val allReadyAreLocallyExhausted: Boolean
+        get() = readyCount > 0 && primaryCount == 0 && reserveCount == 0 && locallyExhaustedCount > 0
+}
+
 class SmartApiPool internal constructor(
     private val store: PoolKeyValueStore,
     private val clock: () -> Long = { System.currentTimeMillis() }
@@ -215,8 +226,9 @@ class SmartApiPool internal constructor(
             scoped, modelId, excludedAccountIds, usageByAccountId,
             dailyLimit, rpmLimit, tpmLimit, now
         )
+        val coolMetrics = metrics.filterNot(::isAccountMinuteSaturated)
         val selection = selectFairShareAccount(
-            metrics, reservePolicy = PoolReservePolicy.STRICT, reserveFraction = reserveFraction
+            coolMetrics, reservePolicy = PoolReservePolicy.STRICT, reserveFraction = reserveFraction
         )
         if (
             selection.selectedAccountId == null ||
@@ -260,6 +272,43 @@ class SmartApiPool internal constructor(
             else activeLeases.values.count { it.modelId == modelId }
         }
 
+    internal fun countSwarmReadiness(
+        accounts: List<ApiAccountEntity>,
+        modelId: String,
+        preferredAccountId: String? = null,
+        usageByAccountId: Map<String, ModelUsageSnapshot> = emptyMap(),
+        reservePolicy: PoolReservePolicy = PoolReservePolicy.SOFT,
+        reserveFraction: Double = 0.15,
+        dailyLimit: Int? = ModelCapabilityRegistry.find(modelId)?.requestsPerDay,
+        rpmLimit: Int? = ModelCapabilityRegistry.find(modelId)?.requestsPerMinute,
+        tpmLimit: Int? = ModelCapabilityRegistry.find(modelId)?.tokensPerMinute
+    ): SwarmPoolReadiness = synchronized(SharedPreferencesMutationLocks.smartApiPool) {
+        val now = clock()
+        pruneExpiredLeasesLocked(now)
+        val scoped = scopeAccountsLocked(accounts, preferredAccountId)
+        val metrics = buildMetricsLocked(
+            scoped, modelId, emptySet<String>(), usageByAccountId,
+            dailyLimit, rpmLimit, tpmLimit, now
+        )
+        val available = metrics.filterNot { it.isBlocked || it.isLeasedInFlight }
+        val minuteSaturatedCount = available.count(::isAccountMinuteSaturated)
+        val selection = selectFairShareAccount(
+            metrics, reservePolicy = reservePolicy, reserveFraction = reserveFraction
+        )
+        val readyCount = if (reservePolicy == PoolReservePolicy.STRICT) {
+            selection.eligiblePrimaryCount
+        } else {
+            selection.eligiblePrimaryCount + selection.eligibleReserveCount + selection.eligibleLocallyExhaustedCount
+        }
+        SwarmPoolReadiness(
+            readyCount = readyCount,
+            primaryCount = selection.eligiblePrimaryCount,
+            reserveCount = selection.eligibleReserveCount,
+            locallyExhaustedCount = selection.eligibleLocallyExhaustedCount,
+            minuteSaturatedCount = minuteSaturatedCount
+        )
+    }
+
     internal fun countReadyAccountsForSwarm(
         accounts: List<ApiAccountEntity>,
         modelId: String,
@@ -270,20 +319,10 @@ class SmartApiPool internal constructor(
         dailyLimit: Int? = ModelCapabilityRegistry.find(modelId)?.requestsPerDay,
         rpmLimit: Int? = ModelCapabilityRegistry.find(modelId)?.requestsPerMinute,
         tpmLimit: Int? = ModelCapabilityRegistry.find(modelId)?.tokensPerMinute
-    ): Int = synchronized(SharedPreferencesMutationLocks.smartApiPool) {
-        val now = clock()
-        pruneExpiredLeasesLocked(now)
-        val scoped = scopeAccountsLocked(accounts, preferredAccountId)
-        val metrics = buildMetricsLocked(
-            scoped, modelId, emptySet<String>(), usageByAccountId,
-            dailyLimit, rpmLimit, tpmLimit, now
-        )
-        val selection = selectFairShareAccount(
-            metrics, reservePolicy = reservePolicy, reserveFraction = reserveFraction
-        )
-        if (reservePolicy == PoolReservePolicy.STRICT) selection.eligiblePrimaryCount
-        else selection.eligiblePrimaryCount + selection.eligibleReserveCount
-    }
+    ): Int = countSwarmReadiness(
+        accounts, modelId, preferredAccountId, usageByAccountId, reservePolicy,
+        reserveFraction, dailyLimit, rpmLimit, tpmLimit
+    ).readyCount
 
     fun candidates(
         accounts: List<ApiAccountEntity>,
@@ -557,6 +596,7 @@ class SmartApiPool internal constructor(
         private const val ACCOUNT_SCOPE = "_account"
         private const val LEGACY_CURSOR_MODEL = "global"
         internal const val DEFAULT_LEASE_TTL_MILLIS = 120_000L
+        internal const val STREAMING_JUDGE_LEASE_TTL_MILLIS = 210_000L
     }
 }
 

@@ -173,6 +173,7 @@ import com.ahmedbadr.myai.swarm.builtInCustomSquads
 import com.ahmedbadr.myai.swarm.SwarmPreferencesStore
 import com.ahmedbadr.myai.swarm.SwarmPreset
 import com.ahmedbadr.myai.swarm.SwarmRecipe
+import com.ahmedbadr.myai.swarm.SwarmPreflightReadiness
 import com.ahmedbadr.myai.swarm.SwarmReserveMode
 import com.ahmedbadr.myai.swarm.SwarmRunTrace
 import com.ahmedbadr.myai.swarm.SwarmSettingsSheet
@@ -317,6 +318,7 @@ fun MyAiApp(
     var pendingMarkdownSaveContent by remember { mutableStateOf<String?>(null) }
     var markdownExportLoading by remember { mutableStateOf(false) }
     var swarmReadyKeysCount by remember { mutableStateOf(0) }
+    var swarmReadiness by remember { mutableStateOf<SwarmPreflightReadiness?>(null) }
     val currentView = LocalView.current
     val isBackgroundServiceActive by SwarmBackgroundRunBridge.isBackgroundServiceActive.collectAsState()
     DisposableEffect(currentView, isSwarmRunning, isBackgroundServiceActive) {
@@ -1995,25 +1997,50 @@ fun MyAiApp(
             generationOwner.consumeReturnToChatAfterSwarm()
         }
     }
-    LaunchedEffect(accounts, selectedAccountId, smartApiPoolEnabled, swarmConfig, selectedModelId, isSwarmRunning) {
-        val readyCount = if (!smartApiPoolEnabled || accounts.isEmpty()) 0 else {
+    LaunchedEffect(accounts, selectedAccountId, smartApiPoolEnabled, swarmConfig, selectedModelId, isSwarmRunning, poolHealthRefreshTrigger, showSettings) {
+        val computedReadiness = if (accounts.isEmpty()) null else {
             withContext(Dispatchers.IO) {
                 val resolved = resolveSwarmModels(swarmConfig, availableSwarmModels, selectedModelId)
-                val refModelId = if (swarmConfig.recipe == SwarmRecipe.DEEP_RESEARCH) resolved.searchWorkerModelId
+                val workerModelId = if (swarmConfig.recipe == SwarmRecipe.DEEP_RESEARCH) resolved.searchWorkerModelId
                     else resolved.nonSearchWorkerModelId
-                val usageMap = accounts.associate { it.id to usageTracker.snapshot(it.id, refModelId) }
+                val judgeModelId = resolved.judgeModelId
+                val judgeDisplayName = availableSwarmModels.firstOrNull { it.id == judgeModelId }?.displayName ?: judgeModelId
                 val reservePolicy = when (swarmConfig.reserveMode) {
                     SwarmReserveMode.SOFT -> PoolReservePolicy.SOFT
                     SwarmReserveMode.STRICT -> PoolReservePolicy.STRICT
                 }
-                smartApiPool.countReadyAccountsForSwarm(
-                    accounts = accounts, modelId = refModelId, preferredAccountId = selectedAccountId,
-                    usageByAccountId = usageMap, reservePolicy = reservePolicy,
+                val workerUsageMap = accounts.associate { it.id to usageTracker.snapshot(it.id, workerModelId) }
+                val workerReadiness = smartApiPool.countSwarmReadiness(
+                    accounts = accounts, modelId = workerModelId, preferredAccountId = selectedAccountId,
+                    usageByAccountId = workerUsageMap, reservePolicy = reservePolicy,
                     reserveFraction = swarmConfig.reserveFraction
+                )
+                val judgeReadiness = if (judgeModelId == workerModelId) {
+                    workerReadiness
+                } else {
+                    val judgeUsageMap = accounts.associate { it.id to usageTracker.snapshot(it.id, judgeModelId) }
+                    smartApiPool.countSwarmReadiness(
+                        accounts = accounts, modelId = judgeModelId, preferredAccountId = selectedAccountId,
+                        usageByAccountId = judgeUsageMap, reservePolicy = reservePolicy,
+                        reserveFraction = swarmConfig.reserveFraction
+                    )
+                }
+                val exhaustedWarning = if (
+                    workerReadiness.allReadyAreLocallyExhausted || judgeReadiness.allReadyAreLocallyExhausted
+                ) {
+                    "Estimated daily quota reached locally on available keys — Swarm may hit rate limits."
+                } else null
+                SwarmPreflightReadiness(
+                    workerReadyKeysCount = workerReadiness.readyCount,
+                    judgeReadyKeysCount = judgeReadiness.readyCount,
+                    judgeModelId = judgeModelId,
+                    judgeDisplayName = judgeDisplayName,
+                    locallyExhaustedWarning = exhaustedWarning
                 )
             }
         }
-        swarmReadyKeysCount = readyCount
+        swarmReadiness = computedReadiness
+        swarmReadyKeysCount = computedReadiness?.workerReadyKeysCount ?: 0
     }
 
     LaunchedEffect(selectedModelId) {
@@ -3708,9 +3735,9 @@ fun MyAiApp(
                                     InterruptedResponseCard(
                                         title = if (timedOut) "Agent Swarm paused" else "Agent Swarm interrupted",
                                         buttonText = "Retry Swarm",
-                                        enabled = swarmReadyKeysCount > 0 && !isSending && !isSwarmRunning,
-                                        disabledHint = if (swarmReadyKeysCount <= 0) {
-                                            "Add or enable a ready Gemini API key to retry in Agent Swarm."
+                                        enabled = swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true) && !isSending && !isSwarmRunning,
+                                        disabledHint = if (swarmReadyKeysCount <= 0 || swarmReadiness?.isLaunchable == false) {
+                                            swarmReadiness?.blockingReason ?: "Add or enable a ready Gemini API key to retry in Agent Swarm."
                                         } else null,
                                         subtitle = if (retry.attachedDocuments.isNotEmpty()) {
                                             "The Agent Map-Reduce run was interrupted. Retry with your attached documents without duplicating the message."
@@ -4165,9 +4192,9 @@ fun MyAiApp(
                                             onSavePartial = { generationOwner.savePendingSwarmPartial() },
                                             onDismiss = { generationOwner.dismissSwarmPartial() },
                                             onRetrySwarm = retryAction,
-                                            retryEnabled = swarmReadyKeysCount > 0 && !isSending && !isSwarmRunning,
-                                            retryDisabledHint = if (swarmReadyKeysCount <= 0) {
-                                                "Add or enable a ready Gemini API key to retry in Agent Swarm."
+                                            retryEnabled = swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true) && !isSending && !isSwarmRunning,
+                                            retryDisabledHint = if (swarmReadyKeysCount <= 0 || swarmReadiness?.isLaunchable == false) {
+                                                swarmReadiness?.blockingReason ?: "Add or enable a ready Gemini API key to retry in Agent Swarm."
                                             } else null
                                         )
                                     }
@@ -4224,14 +4251,14 @@ fun MyAiApp(
                                 showSavePartial = !isSwarmRetryForConversation &&
                                     streamingText.isNotBlank() && !partialSaved,
                                 onSavePartial = { generationOwner.savePartialResponse() },
-                                retryEnabled = if (isSwarmRetryForConversation) swarmReadyKeysCount > 0 else true,
+                                retryEnabled = if (isSwarmRetryForConversation) (swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true)) else true,
                                 retryText = if (isSwarmRetryForConversation) "Retry Swarm" else "Retry",
-                                disabledHint = if (isSwarmRetryForConversation && swarmReadyKeysCount <= 0) {
-                                    "Add or enable a ready Gemini API key to retry in Agent Swarm."
+                                disabledHint = if (isSwarmRetryForConversation && (swarmReadyKeysCount <= 0 || swarmReadiness?.isLaunchable == false)) {
+                                    swarmReadiness?.blockingReason ?: "Add or enable a ready Gemini API key to retry in Agent Swarm."
                                 } else null,
                                 onRetry = {
                                     if (isSwarmRetryForConversation) {
-                                        if (swarmReadyKeysCount > 0) {
+                                        if (swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true)) {
                                             generationOwner.retryFailedSwarmRun(
                                                 accountsOverride = accounts,
                                                 preferredAccountIdOverride = selectedAccountId,
@@ -4606,7 +4633,7 @@ fun MyAiApp(
                                 selectedCustomSquadName = activeCustomSquad.name,
                                 onOpenCustomSquads = { showCustomSquadsSheet = true },
                                 preFlightEstimate = preFlight, isSwarmRunning = isSwarmRunning,
-                                canLaunchSwarm = canLaunchSwarmNow && swarmReadyKeysCount > 0 && !isExtractingAgentDocument,
+                                canLaunchSwarm = canLaunchSwarmNow && swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true) && !isExtractingAgentDocument,
                                 attachedDocuments = agentAttachedDocuments,
                                 isExtractingDocument = isExtractingAgentDocument,
                                 documentIntakeError = agentDocumentError,
@@ -4633,7 +4660,7 @@ fun MyAiApp(
                                 onLaunchOrStopSwarm = {
                                     if (isSwarmRunning) {
                                         generationOwner.stopSwarmRun()
-                                    } else if (canLaunchSwarmNow && swarmReadyKeysCount > 0 && !isExtractingAgentDocument &&
+                                    } else if (canLaunchSwarmNow && swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true) && !isExtractingAgentDocument &&
                                         (draft.isNotBlank() || agentAttachedDocuments.isNotEmpty())
                                     ) {
                                         val rawDraft = draft.trim()
@@ -4651,6 +4678,9 @@ fun MyAiApp(
                                             agentDocumentError = null
                                         }
                                         val recentTurns = messages.takeLast(6).map { it.role to it.content }
+                                        swarmReadiness?.locallyExhaustedWarning?.takeIf { it.isNotBlank() }?.let {
+                                            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                                        }
                                         generationOwner.startSwarmRun(
                                             conversationId = selectedConversationId, query = queryForEngine, config = launchConfig,
                                             accounts = accounts, preferredAccountId = selectedAccountId,
@@ -4664,10 +4694,10 @@ fun MyAiApp(
                                             onConversationCreated = { newId -> selectedConversationId = newId },
                                             onBackgroundServiceStart = { startSwarmBackgroundServiceSafely(context, appContext) }
                                         )
-                                    } else if (canLaunchSwarmNow && swarmReadyKeysCount <= 0 &&
+                                    } else if (canLaunchSwarmNow && (swarmReadyKeysCount <= 0 || swarmReadiness?.isLaunchable == false) &&
                                         (draft.isNotBlank() || agentAttachedDocuments.isNotEmpty())
                                     ) {
-                                        Toast.makeText(context, "No ready API keys available for Agent Swarm.", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, swarmReadiness?.blockingReason ?: "No ready API keys available for Agent Swarm.", Toast.LENGTH_LONG).show()
                                     }
                                 },
                             ),

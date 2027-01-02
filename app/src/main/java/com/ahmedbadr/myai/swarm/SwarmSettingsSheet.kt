@@ -368,18 +368,41 @@ internal fun SwarmSettingsSheet(
                             }
                         }
                     }
-                    Text("Chat Quota Reserve (15%)", style = MaterialTheme.typography.labelMedium.tabularNums(), fontWeight = FontWeight.SemiBold)
+                    val reservePercent = (config.reserveFraction.coerceIn(0.0, 0.9) * 100.0 + 0.5).toInt()
+                    val reserveHeading = if (reservePercent == 0) "Chat Quota Reserve (Off)" else "Chat Quota Reserve ($reservePercent%)"
+                    Text(reserveHeading, style = MaterialTheme.typography.labelMedium.tabularNums(), fontWeight = FontWeight.SemiBold)
+                    SwarmPillStrip {
+                        listOf(
+                            "Off (0%)" to 0.0,
+                            "10%" to 0.10,
+                            "15%" to 0.15,
+                            "25%" to 0.25
+                        ).forEach { (label, fraction) ->
+                            SwarmPill(label, kotlin.math.abs(config.reserveFraction - fraction) < 0.005) {
+                                onUpdateConfig(config.copy(reserveFraction = fraction))
+                            }
+                        }
+                    }
                     SwarmPillStrip {
                         SwarmPill("Soft (Recommended)", config.reserveMode == SwarmReserveMode.SOFT) {
-                            onUpdateConfig(config.copy(reserveMode = SwarmReserveMode.SOFT, reserveFraction = 0.15))
+                            onUpdateConfig(config.copy(reserveMode = SwarmReserveMode.SOFT))
                         }
-                        SwarmPill("Strict (Lock 15%)", config.reserveMode == SwarmReserveMode.STRICT) {
-                            onUpdateConfig(config.copy(reserveMode = SwarmReserveMode.STRICT, reserveFraction = 0.15))
+                        SwarmPill(
+                            if (reservePercent == 0) "Strict (Lock 15%)" else "Strict (Lock $reservePercent%)",
+                            config.reserveMode == SwarmReserveMode.STRICT
+                        ) {
+                            val strictFraction = if (config.reserveFraction <= 0.0) 0.15 else config.reserveFraction
+                            onUpdateConfig(config.copy(reserveMode = SwarmReserveMode.STRICT, reserveFraction = strictFraction))
                         }
                     }
                     Text(
-                        if (config.reserveMode == SwarmReserveMode.SOFT) "Prefer preserving 15% for Chat; Swarm may borrow it when needed."
-                        else "Keep 15% of available quota locked for Chat during Swarm runs.",
+                        when {
+                            reservePercent == 0 -> "Chat quota reserve is off; Swarm can use 100% of available daily quota."
+                            config.reserveMode == SwarmReserveMode.SOFT ->
+                                "Prefer preserving $reservePercent% for Chat; Swarm may borrow it when needed."
+                            else ->
+                                "Keep $reservePercent% of available quota locked for Chat during Swarm runs."
+                        },
                         style = MaterialTheme.typography.bodySmall.tabularNums(), color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = ZunoDesignTokens.HairlineDivider)
