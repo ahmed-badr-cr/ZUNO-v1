@@ -3075,7 +3075,7 @@ fun MyAiApp(
                 reconcileContextCheckpointAfterMutation(userMessage.conversationId, editedMessageId = null)
                 val removedIds = removed.map { it.id }.toSet()
                 if (removedIds.isNotEmpty()) {
-                    conversationSwarmTraces = conversationSwarmTraces - removedIds
+                    swarmUi.conversationSwarmTraces = swarmUi.conversationSwarmTraces - removedIds
                     withContext(Dispatchers.IO) {
                         runCatching {
                             swarmBlackBoxStore.deleteTracesForMessages(userMessage.conversationId, removedIds)
@@ -3124,7 +3124,7 @@ fun MyAiApp(
 
     fun startSwarmRegenerating(userMessage: MessageEntity, trace: SwarmRunTrace) {
         if (isSending || isPreparingSend || isSwarmRunning || isForking || selectedConversationId != userMessage.conversationId) return
-        if (trace.recipe == SwarmRecipe.MAP_REDUCE || swarmReadyKeysCount <= 0) return
+        if (trace.recipe == SwarmRecipe.MAP_REDUCE || swarmUi.swarmReadyKeysCount <= 0) return
         generationOwner.clearPendingSwarmRetry(userMessage.conversationId)
         generationOwner.launchPreparation { prepRunId ->
             try {
@@ -3132,7 +3132,7 @@ fun MyAiApp(
                 reconcileContextCheckpointAfterMutation(userMessage.conversationId, editedMessageId = null)
                 val removedIds = removed.map { it.id }.toSet()
                 if (removedIds.isNotEmpty()) {
-                    conversationSwarmTraces = conversationSwarmTraces - removedIds
+                    swarmUi.conversationSwarmTraces = swarmUi.conversationSwarmTraces - removedIds
                     withContext(Dispatchers.IO) {
                         runCatching {
                             swarmBlackBoxStore.deleteTracesForMessages(userMessage.conversationId, removedIds)
@@ -3156,12 +3156,12 @@ fun MyAiApp(
                 documentStore.delete(orphanedDocuments.distinctBy { it.fileName })
                 if (!generationOwner.isCurrentRun(prepRunId)) return@launchPreparation
                 val matchedSquad = if (trace.recipe == SwarmRecipe.CUSTOM_SQUAD) {
-                    trace.customSquadName?.let { name -> customSquads.firstOrNull { it.name == name } } ?: activeCustomSquad
+                    trace.customSquadName?.let { name -> swarmUi.customSquads.firstOrNull { it.name == name } } ?: swarmUi.activeCustomSquad
                 } else null
-                val launchConfig = swarmConfig.copy(
+                val launchConfig = swarmUi.swarmConfig.copy(
                     recipe = trace.recipe,
                     preset = trace.preset,
-                    selectedCustomSquadId = matchedSquad?.id ?: swarmConfig.selectedCustomSquadId
+                    selectedCustomSquadId = matchedSquad?.id ?: swarmUi.swarmConfig.selectedCustomSquadId
                 )
                 val recentTurns = messages.takeWhile { it.id != userMessage.id }.takeLast(6).map { it.role to it.content }
                 val queryForEngine = trace.query.trim().ifBlank { userMessage.content.trim() }
@@ -3176,7 +3176,7 @@ fun MyAiApp(
                     recentChatTurns = recentTurns,
                     chatSystemInstruction = currentModelSettings?.systemInstruction.orEmpty(),
                     chatSafetySettings = currentModelSettings?.safetySettings.orEmpty(),
-                    customAgentSafetySettings = customAgentSafetySettings,
+                    customAgentSafetySettings = swarmUi.customAgentSafetySettings,
                     persistedUserContent = userMessage.content,
                     customSquad = matchedSquad,
                     existingUserMessageId = userMessage.id,
@@ -3253,8 +3253,8 @@ fun MyAiApp(
                                 draft = ""
                                 selectedImages = emptyList<StoredGeminiImage>()
                                 selectedDocuments = emptyList<StoredGeminiDocument>()
-                                agentAttachedDocuments = emptyList()
-                                agentDocumentError = null
+                                swarmUi.agentAttachedDocuments = emptyList()
+                                swarmUi.agentDocumentError = null
                                 editingMessageId = null
                                 editingOriginalImageNames = emptySet()
                                 editingOriginalDocumentNames = emptySet()
@@ -3305,8 +3305,8 @@ fun MyAiApp(
                                 draft = ""
                                 selectedImages = emptyList<StoredGeminiImage>()
                                 selectedDocuments = emptyList<StoredGeminiDocument>()
-                                agentAttachedDocuments = emptyList()
-                                agentDocumentError = null
+                                swarmUi.agentAttachedDocuments = emptyList()
+                                swarmUi.agentDocumentError = null
                                 editingMessageId = null
                                 editingOriginalImageNames = emptySet()
                                 editingOriginalDocumentNames = emptySet()
@@ -3323,12 +3323,12 @@ fun MyAiApp(
                             },
                             backupActionsEnabled = canRunBackup,
                             onExportMarkdown = { convId ->
-                                if (!markdownExportLoading) {
+                                if (!swarmUi.markdownExportLoading) {
                                     val conversation = conversationList.firstOrNull { it.id == convId }
                                     if (conversation == null) {
                                         Toast.makeText(context, "Conversation no longer exists.", Toast.LENGTH_SHORT).show()
                                     } else {
-                                        markdownExportLoading = true
+                                        swarmUi.markdownExportLoading = true
                                         scope.launch {
                                             try {
                                                 val snapshot = withContext(Dispatchers.IO) {
@@ -3373,7 +3373,7 @@ fun MyAiApp(
                                             } catch (error: Exception) {
                                                 Toast.makeText(context, error.message ?: "Unable to prepare Markdown export.", Toast.LENGTH_LONG).show()
                                             } finally {
-                                                markdownExportLoading = false
+                                                swarmUi.markdownExportLoading = false
                                             }
                                         }
                                     }
