@@ -57,10 +57,10 @@ internal fun redactCrashReportSecrets(input: String): String {
     output = Regex("sk-[0-9A-Za-z_\\-]+").replace(output) {
         if (it.value.length >= 16) "[REDACTED_KEY]" else it.value
     }
-    output = Regex("(?i)(Bearer\\s+)[^\\s\\"'&,;]+").replace(output, "$1[REDACTED]")
-    output = Regex("(?i)((?:api[_-]?key|x-goog-api-key|authorization)[\\s:=]+)[^\\s\\"'&,;]+")
+    output = Regex("(?i)(Bearer\\s+)[^\\s\\x22'&,;]+").replace(output, "$1[REDACTED]")
+    output = Regex("(?i)((?:api[_-]?key|x-goog-api-key|authorization)[\\s:=]+)[^\\s\\x22'&,;]+")
         .replace(output, "$1[REDACTED]")
-    output = Regex("(?i)([?&](?:key|api_key)=)[^&\\s\\"']+").replace(output, "$1[REDACTED]")
+    output = Regex("(?i)([?&](?:key|api_key)=)[^&\\s\\x22']+").replace(output, "$1[REDACTED]")
     return output
 }
 
