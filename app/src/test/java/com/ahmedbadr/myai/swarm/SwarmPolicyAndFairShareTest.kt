@@ -3,12 +3,14 @@ package com.ahmedbadr.myai.swarm
 import com.ahmedbadr.myai.gemini.PoolAccountCandidateMetrics
 import com.ahmedbadr.myai.gemini.PoolReservePolicy
 import com.ahmedbadr.myai.gemini.selectFairShareAccount
+import com.ahmedbadr.myai.gemini.isAccountLocallyDailyExhausted
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
 
 internal class SwarmPolicyAndFairShareTest {
 
@@ -450,6 +452,90 @@ internal class SwarmPolicyAndFairShareTest {
         assertTrue(legacy.deepResearchVerificationEnabled)
         assertNull(legacy.bestOfNContestantCountOverride)
         assertTrue(legacy.includeRecentChatContext)
+    }
+
+
+    @Test
+    fun fairShareSeparatesLocallyDailyExhaustedTierBelowChatReserveAndSupportsZeroReserve() {
+        assertTrue(isAccountLocallyDailyExhausted(20, 20))
+        assertFalse(isAccountLocallyDailyExhausted(19, 20))
+        assertFalse(isAccountLocallyDailyExhausted(0, null))
+
+        val reserveAcc = candidate("reserveAcc", rpd = 18, dailyLimit = 20)
+        val exhaustedAcc = candidate("exhaustedAcc", rpd = 20, dailyLimit = 20)
+        val soft = selectFairShareAccount(
+            listOf(exhaustedAcc, reserveAcc), PoolReservePolicy.SOFT, reserveFraction = 0.15
+        )
+        assertEquals("reserveAcc", soft.selectedAccountId)
+        assertTrue(soft.usedReserveTier)
+        assertFalse(soft.usedLocallyExhaustedTier)
+        assertEquals(0, soft.eligiblePrimaryCount)
+        assertEquals(1, soft.eligibleReserveCount)
+        assertEquals(1, soft.eligibleLocallyExhaustedCount)
+
+        val exhaustedOnly = selectFairShareAccount(
+            listOf(exhaustedAcc), PoolReservePolicy.SOFT, reserveFraction = 0.15
+        )
+        assertEquals("exhaustedAcc", exhaustedOnly.selectedAccountId)
+        assertTrue(exhaustedOnly.usedReserveTier)
+        assertTrue(exhaustedOnly.usedLocallyExhaustedTier)
+        assertEquals(1, exhaustedOnly.eligibleLocallyExhaustedCount)
+
+        val strict = selectFairShareAccount(
+            listOf(exhaustedAcc, reserveAcc), PoolReservePolicy.STRICT, reserveFraction = 0.15
+        )
+        assertNull(strict.selectedAccountId)
+
+        val zeroReserve = selectFairShareAccount(
+            listOf(exhaustedAcc, reserveAcc), PoolReservePolicy.STRICT, reserveFraction = 0.0
+        )
+        assertEquals("reserveAcc", zeroReserve.selectedAccountId)
+        assertFalse(zeroReserve.usedReserveTier)
+        assertEquals(1, zeroReserve.eligiblePrimaryCount)
+        assertEquals(1, zeroReserve.eligibleLocallyExhaustedCount)
+    }
+
+    @Test
+    fun preflightReadinessSurfacesExplicitJudgeBlockingReasonWithoutSilentFallback() {
+        val blockedJudge = SwarmPreflightReadiness(
+            workerReadyKeysCount = 3, judgeReadyKeysCount = 0,
+            judgeModelId = "gemini-3.8-flash", judgeDisplayName = "Gemini 3.8 Flash"
+        )
+        assertFalse(blockedJudge.isLaunchable)
+        assertTrue(blockedJudge.blockingReason.orEmpty().contains("Gemini 3.8 Flash"))
+        assertTrue(blockedJudge.blockingReason.orEmpty().contains("Judge"))
+
+        val blockedWorker = SwarmPreflightReadiness(
+            workerReadyKeysCount = 0, judgeReadyKeysCount = 2,
+            judgeModelId = "gemini-3.8-flash", judgeDisplayName = "Gemini 3.8 Flash"
+        )
+        assertFalse(blockedWorker.isLaunchable)
+        assertNotNull(blockedWorker.blockingReason)
+
+        val ready = SwarmPreflightReadiness(
+            workerReadyKeysCount = 2, judgeReadyKeysCount = 1,
+            judgeModelId = "gemini-3.8-flash", judgeDisplayName = "Gemini 3.8 Flash"
+        )
+        assertTrue(ready.isLaunchable)
+        assertNull(ready.blockingReason)
+    }
+
+    @Test
+    fun progressiveLeaseWaitBackoffAndHedgeBudgetGuardProtectPendingPrimaryWorkers() {
+        assertEquals(0L, computeLeaseWaitDelayMillis(0L, 1))
+        assertEquals(200L, computeLeaseWaitDelayMillis(200L, 1))
+        assertEquals(400L, computeLeaseWaitDelayMillis(200L, 2))
+        assertEquals(600L, computeLeaseWaitDelayMillis(200L, 5))
+        assertEquals(800L, computeLeaseWaitDelayMillis(200L, 10))
+        assertEquals(1_000L, computeLeaseWaitDelayMillis(500L, 10))
+
+        val reservedCalls = AtomicInteger(3)
+        assertFalse(tryReserveHedgeCallSlot(reservedCalls, 6, 3))
+        assertEquals(3, reservedCalls.get())
+        assertTrue(tryReserveHedgeCallSlot(reservedCalls, 6, 2))
+        assertEquals(4, reservedCalls.get())
+        assertFalse(tryReserveHedgeCallSlot(reservedCalls, 6, 2))
+        assertEquals(4, reservedCalls.get())
     }
 
 }
