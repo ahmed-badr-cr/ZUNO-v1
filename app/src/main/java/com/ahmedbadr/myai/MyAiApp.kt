@@ -5267,7 +5267,7 @@ fun MyAiApp(
                                 accountRepository.updateApiKey(targetAccountId, key.toCharArray())
                                 smartApiPool.clearInvalidApiKeyBlock(targetAccountId)
                             }
-                            poolHealthRefreshTrigger++
+                            poolHealthUi.poolHealthRefreshTrigger++
                             updateApiKeyDialogState = updateApiKeyDialogState.succeeded()
                             apiKeyUpdateAccountId = null
                             errorText = null
@@ -5304,7 +5304,7 @@ fun MyAiApp(
                             accountRepository.deleteAccount(deleting.id)
                         }
                         smartApiPool.clearAccountState(deleting.id)
-                        poolHealthRefreshTrigger++
+                        poolHealthUi.poolHealthRefreshTrigger++
                         usageTracker.clearAccount(deleting.id)
                         if (selectedAccountId == deleting.id) {
                             val remaining = accounts.filterNot { it.id == deleting.id }
