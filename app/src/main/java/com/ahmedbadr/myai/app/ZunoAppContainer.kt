@@ -26,7 +26,7 @@ import com.ahmedbadr.myai.swarm.SwarmPendingRetryStore
 import com.ahmedbadr.myai.swarm.SwarmPreferencesStore
 
 @Stable
-class ZunoAppContainer(context: Context) {
+internal class ZunoAppContainer(context: Context) {
     val database: MyAiDatabase = MyAiDatabase.getInstance(context)
     val localData: LocalDataRepository = LocalDataRepository(database)
     val accountRepository: SecureApiAccountRepository = SecureApiAccountRepository(database, ApiKeyVault(context))
@@ -46,6 +46,6 @@ class ZunoAppContainer(context: Context) {
     val memorySuggestionGenerator: MemorySuggestionGenerator = MemorySuggestionGenerator()
     val swarmPreferencesStore: SwarmPreferencesStore = SwarmPreferencesStore(context)
     val swarmBlackBoxStore: SwarmBlackBoxStore = SwarmBlackBoxStore(context)
-    val customSquadsStore: CustomSquadStore = CustomSquadStore(context)
+    val customSquadStore: CustomSquadStore = CustomSquadStore(context)
     val swarmPendingRetryStore: SwarmPendingRetryStore = SwarmPendingRetryStore(context)
 }
