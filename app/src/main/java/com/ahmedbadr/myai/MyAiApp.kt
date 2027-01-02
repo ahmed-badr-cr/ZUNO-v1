@@ -4720,7 +4720,7 @@ fun MyAiApp(
                                 onOpenCustomSquads = { showCustomSquadsSheet = true },
                                 preFlightEstimate = preFlight, isSwarmRunning = isSwarmRunning,
                                 canLaunchSwarm = canLaunchSwarmNow && swarmReadyKeysCount > 0 && (swarmReadiness?.isLaunchable ?: true) && !isExtractingAgentDocument,
-                                readinessBlockingReason = if (swarmReadiness != null && !swarmReadiness.isLaunchable) swarmReadiness.blockingReason else null,
+                                readinessBlockingReason = swarmReadiness?.takeIf { !it.isLaunchable }?.blockingReason,
                                 onOpenApiPoolSettings = {
                                     settingsInitialTab = SettingsTab.API_QUOTA
                                     showSettings = true
